@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { CashFlowItem } from "./planning-actions";
 import { closeCashFlowMonth, reopenCashFlowMonth } from "./planning-actions";
@@ -12,6 +12,7 @@ import { MONTH_NAMES } from "./planning-shared";
 // bills recorded, nothing unsorted), see what you kept, decide where it goes, close it.
 
 export type MonthCloseFacts = {
+  balanceGaps?: { account: string; gap: number }[]; // recorded balance moves the bank's transactions don't explain
   year: number;
   month: number;
   income: number;
@@ -50,6 +51,18 @@ export default function MonthCloseCard({
   const money = (n: number) => (isPrivate ? "••••" : `$${Math.abs(n).toLocaleString(undefined, { maximumFractionDigits: 0 })}`);
 
   const kept = facts.income - facts.spendingRecorded - facts.setAside - facts.spendingAssumed;
+  // A finished month with every bank transaction reviewed and sorted closes itself, so
+  // the history doesn't depend on remembering to tap Close.
+  const autoTried = useRef(false);
+  const readyToClose = !closed && facts.unreviewedCount === 0 && facts.unsortedCount === 0 && (facts.balanceGaps?.length ?? 0) === 0
+    && (facts.paychecksRecorded > 0 || facts.transactionCount > 0);
+  useEffect(() => {
+    if (!readyToClose || autoTried.current) return;
+    autoTried.current = true;
+    close();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readyToClose]);
+
   if (closed) {
     // Live numbers, not the snapshot from closing: bank rows can post days later.
     return (
@@ -79,10 +92,17 @@ export default function MonthCloseCard({
       : { ok: false, text: "No statement imported yet" },
     facts.unrecordedCount === 0
       ? { ok: true, text: "Every planned bill is recorded" }
-      : { ok: false, text: `${facts.unrecordedCount} planned bill${facts.unrecordedCount !== 1 ? "s" : ""} not recorded (${money(facts.spendingAssumed)} assumed)` },
+      : facts.spendingAssumed > 0.5
+        ? { ok: false, text: `${facts.unrecordedCount} planned bill${facts.unrecordedCount !== 1 ? "s" : ""} not recorded (${money(facts.spendingAssumed)} assumed)` }
+        // A finished month: a bill with nothing recorded counts as not charged.
+        : { ok: true, text: `${facts.unrecordedCount} planned bill${facts.unrecordedCount !== 1 ? "s" : ""} had no charge, so counted as $0` },
     facts.unsortedCount === 0
       ? { ok: true, text: "Everything is sorted" }
       : { ok: false, text: `${facts.unsortedCount} transaction${facts.unsortedCount !== 1 ? "s" : ""} not sorted (${money(facts.unsortedTotal)} not counted)` },
+    ...(facts.balanceGaps ?? []).map((g) => ({
+      ok: false,
+      text: `${g.account}: the balance moved ${money(Math.abs(g.gap))} ${g.gap > 0 ? "more" : "less"} than its transactions explain, so a ${g.gap > 0 ? "deposit" : "charge"} may be missing. Add it if you can find it`,
+    })),
   ];
   const allDone = checks.every((c) => c.ok);
 

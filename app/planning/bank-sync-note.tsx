@@ -14,6 +14,7 @@ export type BankLinkInfo = {
   linked: boolean; lastSyncedAt: string | null; institutions: string[]; needsReconnect?: string[];
   cashAccounts?: CashAccount[];
   hub?: CashAccount | null; // savings account the user spends out of (see setCashHub)
+  balanceGaps?: { account: string; gap: number }[]; // last month: balance moves the transactions don't explain
 };
 
 type SyncResult = {

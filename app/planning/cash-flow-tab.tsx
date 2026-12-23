@@ -1562,6 +1562,7 @@ export default function CashFlowOS({
       unsortedCount: unsorted.length,
       unsortedTotal: unsorted.reduce((sum, t) => sum + t.amount, 0),
       saved: savedFor(prevYear, prevMonth),
+      balanceGaps: bankLink?.balanceGaps ?? [],
     };
   })();
 
@@ -1920,7 +1921,8 @@ export default function CashFlowOS({
         // month you're looking at without having to check the picker at all.
         const monthlyLabel = `${MONTH_NAMES[selMonth - 1]} ${selYear}`;
         return [
-          { label: viewMode === "annual" ? "Annual Income" : viewMode === "ytd" ? `${ytdTileSpan} Income` : `${monthlyLabel} Income${showReceived ? " so far" : ""}`, val: ph(fmt(showReceived ? selReceived : kpiIncomeTotal)), color: "oklch(0.72 0.19 145)", badge: kpiIncomeBadge },
+          { label: viewMode === "annual" ? "Annual Income" : viewMode === "ytd" ? `${ytdTileSpan} Income` : `${monthlyLabel} Income${showReceived ? " so far" : ""}`, val: ph(fmt(showReceived ? selReceived : kpiIncomeTotal)), color: "oklch(0.72 0.19 145)", badge: kpiIncomeBadge,
+            sub: viewMode === "monthly" && selIncome.bonusActual > 0 ? `incl. ${ph(fmt(selIncome.bonusActual))} bonus` : null },
           // Expenses/Savings/Rate all blend real logged actuals with budgeted fallback for
           // the selected range (kpiExpenseBlend/kpiSavings/kpiRate, see sumBlendedExpenses
           // above) — Monthly is no longer labeled "Budgeted" since it's not purely budget
@@ -2148,7 +2150,7 @@ export default function CashFlowOS({
                   : `${selIncome.recordedCount} paycheck${selIncome.recordedCount !== 1 ? "s" : ""} recorded (${ph(fmt(selIncome.recordedRegular))}). That's this month's income, used in place of expected pay.`}
             {selIncome.extraCount > 0 && ` Plus ${ph(fmt(selIncome.extras))} extra, one-time income.`}
             {selIncome.bonusExpected > 0 && (selIncome.bonusReceived
-              ? " Your bonus came in this month."
+              ? ` Includes your ${ph(fmt(selIncome.bonusActual))} bonus (after tax), a one-time boost: without it, ${MONTH_NAMES[selMonth - 1]} brought in ${ph(fmt(selIncome.total - selIncome.bonusActual))}.`
               : ` Includes your expected ${ph(fmt(selIncome.bonusExpected))} bonus (after tax), not paid yet.`)}
             {selIncome.status === "recorded" && selIncome.total - effectiveIncome >= 1 &&
               ` That's ${ph(fmt(selIncome.total - effectiveIncome))} more than your plan, a good amount to put toward a goal.`}

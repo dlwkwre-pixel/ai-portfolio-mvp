@@ -10,6 +10,7 @@ import PlanningClient from "./planning-client";
 import type { FinancialProfile, BalanceSheetItem, CashFlowItem, NetWorthSnapshot, PlanningAssumptions, FutureEvent, ExpenseActual, EstateProfile, EstateBeneficiary, EstateAccount, BudgetHistoryEntry } from "./planning-actions";
 import { ageFromDob } from "./planning-utils";
 import { getLinkedBalanceItems } from "@/lib/planning/linked-balance-items";
+import { findBalanceGaps } from "@/lib/planning/item-history";
 import { kvGet, kvGetIds } from "@/lib/kv";
 import { getCashBenchmark } from "@/lib/market-data/treasury";
 import { rollupTransactionActuals, type CashFlowTransaction } from "@/lib/planning/transactions";
@@ -120,10 +121,13 @@ async function loadBankLink(userId: string): Promise<BankLinkInfo | null> {
   if (!(await hasFeatureAccess(userId, "bank_connect").catch(() => false))) return null;
   const status = await getBankStatus(userId);
   const synced = status.connections.map((c) => c.lastSyncedAt).filter((d): d is string => !!d).sort();
-  const [{ data: cash }, hubId] = await Promise.all([
+  const now = new Date();
+  const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const [{ data: cash }, hubId, balanceGaps] = await Promise.all([
     createAdminClient().from("bank_accounts").select("account_id, item_id, name, mask, subtype, balance_current")
       .eq("user_id", userId).eq("type", "depository").neq("item_id", "manual"),
     getCashHub(userId),
+    findBalanceGaps(userId, prev.getFullYear(), prev.getMonth() + 1),
   ]);
   // Bank name + title case, so Robinhood's "Savings ··3965" can't be mistaken for another bank's.
   const bankOf = new Map(status.connections.map((c) => [c.itemId, c.institution ?? ""]));
@@ -139,6 +143,7 @@ async function loadBankLink(userId: string): Promise<BankLinkInfo | null> {
     };
   });
   return {
+    balanceGaps,
     cashAccounts,
     hub: cashAccounts.find((a) => a.id === hubId) ?? null,
     linked: status.connections.length > 0,

@@ -25,6 +25,37 @@ export async function recordBalancePoint(userId: string, accountId: string, valu
   await kvSet(key, { days: Object.fromEntries(kept.map((d) => [d, days[d]])) }, 5 * 365 * 86_400_000);
 }
 
+// A month's sanity check: for each linked account with a recorded balance at both ends of the
+// month, did the balance move by what its transactions add up to? A gap means the bank feed
+// left something out (two paychecks went missing that way) or added something twice.
+export type BalanceGap = { account: string; gap: number };
+export async function findBalanceGaps(userId: string, year: number, month: number): Promise<BalanceGap[]> {
+  try {
+    const admin = createAdminClient();
+    const { data: accts } = await admin.from("bank_accounts").select("account_id, name, mask, type").eq("user_id", userId).in("type", ["depository", "credit"]);
+    if (!accts || accts.length === 0) return [];
+    const startDay = new Date(Date.UTC(year, month - 1, 0)).toISOString().slice(0, 10);  // last day of the month before
+    const endDay = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);        // last day of this month
+    const txns = await getBankTransactions(userId);
+    const gaps: BalanceGap[] = [];
+    for (const a of accts) {
+      const days = (await kvGet<{ days?: Record<string, number> }>(balKey(userId, a.account_id)))?.days ?? {};
+      const keys = Object.keys(days).sort();
+      const from = keys.filter((d) => d <= startDay).at(-1);
+      const to = keys.filter((d) => d <= endDay).at(-1);
+      if (!from || !to || to <= from || to < endDay.slice(0, 8) + "25") continue; // need both ends of the month
+      const flow = txns.filter((t) => t.accountId === a.account_id && !t.pending && t.date > from && t.date <= to)
+        .reduce((sum, t) => sum + t.amount, 0);
+      const expected = a.type === "credit" ? flow : -flow;
+      const gap = (days[to] - days[from]) - expected;
+      if (Math.abs(gap) >= 25) gaps.push({ account: `${a.name}${a.mask ? ` ··${a.mask}` : ""}`, gap: Math.round(gap * 100) / 100 });
+    }
+    return gaps;
+  } catch {
+    return [];
+  }
+}
+
 export async function getItemHistory(userId: string, ref: string): Promise<ItemHistory> {
   const admin = createAdminClient();
 

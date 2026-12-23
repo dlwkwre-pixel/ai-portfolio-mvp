@@ -537,6 +537,7 @@ export type MonthIncome = {
   upcomingCount: number;
   bonusExpected: number;    // the after-tax bonus planned for this month (0 if none)
   bonusReceived: boolean;   // a bonus-sized deposit already landed this month
+  bonusActual: number;      // what the bonus actually came in at (0 until it lands)
   status: "expected" | "in-progress" | "recorded";
 };
 
@@ -659,6 +660,12 @@ export function computeMonthIncome(p: {
   // The bonus, until it lands: expected in future months and this month; a past month that
   // has nothing recorded keeps it as expected too. Recorded months use what actually came in.
   const bonusExpected = bonusDue ? p.bonus!.net : 0;
+  // The bonus as it actually arrived: bonus-sized deposits, less a regular paycheck when one
+  // rode along with it.
+  const bonusActual = !bonusReceived ? 0 : [
+    ...p.sources.flatMap((src) => eventsFor(src.id).filter((e) => isBonusSized(e.amount, src)).map((e) => ({ amount: e.amount, src }))),
+    ...extrasList.flatMap((t) => { const src = p.sources.find((x) => isBonusSized(t.amount, x)); return src ? [{ amount: t.amount, src }] : []; }),
+  ].reduce((sum, { amount, src }) => sum + (amount - (p.bonus!.net) >= typicalCheck(src) * 0.5 ? amount - typicalCheck(src) : amount), 0);
   if (bonusDue && !bonusReceived && (period >= nowPeriod || recordedCount === 0)) {
     regular += bonusExpected;
     if (isCurrent) upcomingRegular += bonusExpected;
@@ -676,6 +683,7 @@ export function computeMonthIncome(p: {
     upcomingCount,
     bonusExpected,
     bonusReceived,
+    bonusActual,
     status: recordedCount === 0 ? "expected" : isPast ? "recorded" : "in-progress",
   };
 }
