@@ -311,14 +311,15 @@ export default function BalanceSheetOS({
               <div key={pa.id} style={{ display: "flex", alignItems: "center", gap: "12px", padding: "10px 0", borderBottom: "1px solid var(--border-subtle)" }}>
                 <div style={{ width: "6px", height: "6px", borderRadius: "50%", background: "var(--green)", flexShrink: 0 }} />
                 <span style={{ flex: 1, fontSize: "13px", color: "var(--text-primary)", fontFamily: "var(--font-body)", display: "flex", alignItems: "center", gap: "7px", minWidth: 0 }}>
-                  <button type="button" onClick={() => setHistoryOf({ ref: `portfolio:${pa.id}`, label: pa.name, isLiability: false })} title={`See ${pa.name} over time`}
-                    style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minHeight: "32px", padding: 0, border: "none", background: "none", cursor: "pointer", color: "var(--text-primary)", font: "inherit", textAlign: "left", textDecoration: "underline", textDecorationColor: "var(--border-subtle)", textUnderlineOffset: "3px" }}>
-                    {pa.name}
-                  </button>
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{pa.name}</span>
                   <span style={{ fontSize: "10px", fontWeight: 600, color: "var(--brand-blue)", background: "rgba(14,165,160,0.1)", border: "1px solid rgba(14,165,160,0.25)", padding: "1px 6px", borderRadius: "999px", flexShrink: 0, whiteSpace: "nowrap" }}>BuyTune{pa.account_type ? ` · ${pa.account_type}` : ""}</span>
                   <span title={meta.note} style={{ fontSize: "10px", fontWeight: 600, color: meta.color, background: `color-mix(in oklch, ${meta.color} 14%, transparent)`, border: `1px solid color-mix(in oklch, ${meta.color} 35%, transparent)`, padding: "1px 6px", borderRadius: "999px", flexShrink: 0, whiteSpace: "nowrap" }}>{meta.label}</span>
                 </span>
-                <span style={{ fontFamily: "var(--font-mono)", fontSize: "13px", color: "var(--green)", fontWeight: 500 }}>{ph(fmtFull(pa.value))}</span>
+                <button type="button" onClick={() => setHistoryOf({ ref: `portfolio:${pa.id}`, label: pa.name, isLiability: false })} title={`See ${pa.name} over time`} aria-label={`${pa.name}: see it over time`}
+                  style={{ display: "inline-flex", alignItems: "center", gap: "5px", minHeight: "32px", padding: "0 8px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-subtle)", background: "var(--card-bg)", cursor: "pointer", fontFamily: "var(--font-mono)", fontSize: "13px", color: "var(--green)", fontWeight: 500 }}>
+                  {ph(fmtFull(pa.value))}
+                  <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ opacity: 0.7 }}><path d="M3 15l4.5-5 3.5 3 6-7" /><path d="M13 6h4v4" /></svg>
+                </button>
                 {badge && !isPrivate && (
                   <span title={badge.title} style={{ fontSize: "10px", fontFamily: "var(--font-mono)", fontWeight: 600, color: badge.good ? "var(--green)" : "var(--red)", whiteSpace: "nowrap", cursor: "help" }}>
                     {badge.text}

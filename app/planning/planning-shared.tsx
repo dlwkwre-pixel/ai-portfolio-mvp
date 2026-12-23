@@ -529,14 +529,7 @@ export function LineItemRow({
     }}>
       <div style={{ width: "6px", height: "6px", borderRadius: "50%", background: accentColor, flexShrink: 0 }} />
       <span style={{ flex: 1, fontSize: "13px", color: "var(--text-primary)", fontFamily: "var(--font-body)", display: "flex", alignItems: "center", gap: "7px", minWidth: 0 }}>
-        {onShowHistory ? (
-          <button type="button" onClick={onShowHistory} title={`See ${item.label} over time`}
-            style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minHeight: "32px", padding: 0, border: "none", background: "none", cursor: "pointer", color: "var(--text-primary)", font: "inherit", textAlign: "left", textDecoration: "underline", textDecorationColor: "var(--border-subtle)", textUnderlineOffset: "3px" }}>
-            {item.label}
-          </button>
-        ) : (
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.label}</span>
-        )}
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.label}</span>
         {!isBalance && (cf as CashFlowItem).is_variable && (
           <span style={{ fontSize: "10px", fontWeight: 600, color: "var(--brand-blue)", background: "rgba(14,165,160,0.1)", border: "1px solid rgba(14,165,160,0.25)", padding: "1px 6px", borderRadius: "var(--radius-full, 999px)", flexShrink: 0, textTransform: "uppercase", letterSpacing: "0.04em" }}>~ Variable</span>
         )}
@@ -553,7 +546,15 @@ export function LineItemRow({
           );
         })()}
       </span>
-      <span style={{ fontFamily: "var(--font-mono)", fontSize: "13px", color: accentColor, fontWeight: 500 }}>{displayValue}</span>
+      {onShowHistory ? (
+        <button type="button" onClick={onShowHistory} title={`See ${item.label} over time`} aria-label={`${item.label}: see it over time`}
+          style={{ display: "inline-flex", alignItems: "center", gap: "5px", minHeight: "32px", padding: "0 8px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-subtle)", background: "var(--card-bg)", cursor: "pointer", fontFamily: "var(--font-mono)", fontSize: "13px", color: accentColor, fontWeight: 500 }}>
+          {displayValue}
+          <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ opacity: 0.7 }}><path d="M3 15l4.5-5 3.5 3 6-7" /><path d="M13 6h4v4" /></svg>
+        </button>
+      ) : (
+        <span style={{ fontFamily: "var(--font-mono)", fontSize: "13px", color: accentColor, fontWeight: 500 }}>{displayValue}</span>
+      )}
       {historyBadge && !isPrivate && (
         <span title={historyBadge.title} style={{ fontSize: "10px", fontFamily: "var(--font-mono)", fontWeight: 600, color: historyBadge.good ? "var(--green)" : "var(--red)", whiteSpace: "nowrap", cursor: "help" }}>
           {historyBadge.text}
