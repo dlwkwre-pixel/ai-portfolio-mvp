@@ -2486,12 +2486,12 @@ export default function CashFlowOS({
       {ytdStory ? (
         <MoneyStory income={ytdStory.income} spent={ytdStory.spent} pendingPlanned={ytdStory.pending}
           setAside={ytdStory.setAside} setAsideNotMoved={ytdStory.notMoved} setAsideLabels={sinkingFunds.map((f) => f.label)}
-          saved={ytdStory.saved} invested={ytdStory.invested} year={selYear} month={selMonth} fromMonth={ytdFromMonth} netWorthHistory={netWorthHistory} isPrivate={isPrivate}
+          saved={ytdStory.saved} invested={ytdStory.invested} year={selYear} month={selMonth} fromMonth={ytdFromMonth} netWorthHistory={netWorthHistory} isPrivate={isPrivate} cashName={bankLink?.hub?.label ?? "checking"}
           rangeSwitch={<RangeSwitch value={storyRange} onChange={setStoryRange} monthLabel={MONTH_NAMES[selMonth - 1].slice(0, 3)} />} />
       ) : (
         <MoneyStory income={selIncome.total} spent={Math.max(0, selBlend.recordedTotal + selBlend.setAsideTotal - reserveThisMonth)} pendingPlanned={selBlend.assumedTotal}
           setAside={reserveThisMonth} setAsideNotMoved={reserveNotMoved} setAsideLabels={sinkingFunds.map((f) => f.label)}
-          saved={savedForStory} invested={investedByMonth[`${selYear}-${String(selMonth).padStart(2, "0")}`] ?? null} year={selYear} month={selMonth} netWorthHistory={netWorthHistory} isPrivate={isPrivate}
+          saved={savedForStory} invested={investedByMonth[`${selYear}-${String(selMonth).padStart(2, "0")}`] ?? null} year={selYear} month={selMonth} netWorthHistory={netWorthHistory} isPrivate={isPrivate} cashName={bankLink?.hub?.label ?? "checking"}
           rangeSwitch={<RangeSwitch value={storyRange} onChange={setStoryRange} monthLabel={MONTH_NAMES[selMonth - 1].slice(0, 3)} />} />
       )}
       {/* Available to Invest — merged with what used to be a separate "Surplus this

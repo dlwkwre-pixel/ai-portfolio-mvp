@@ -183,9 +183,9 @@ export async function syncBankTransactions(userId: string, itemId: string, acces
 // Feed every linked Item's posted transactions into Cash Flow — once per user, after
 // their Items have synced (dedupes against statement imports and duplicate accounts).
 // Never throws: the bank card and balances matter more than this.
-export async function syncUserCashFlow(userId: string, removedIds: string[]): Promise<{ inserted: number; transfers: FoundTransfer[] }> {
+export async function syncUserCashFlow(userId: string, removedIds: string[], opts: { reclassify?: boolean } = {}): Promise<{ inserted: number; transfers: FoundTransfer[] }> {
   try {
-    return await syncPlaidIntoCashFlow(userId, await getBankTransactions(userId), removedIds);
+    return await syncPlaidIntoCashFlow(userId, await getBankTransactions(userId), removedIds, opts);
   } catch {
     return { inserted: 0, transfers: [] };
   }

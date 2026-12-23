@@ -80,8 +80,16 @@ function categoryFor(t: BankTransaction): string {
 export type FoundTransfer = { merchant: string; amount: number; date: string };
 export type CashFlowSyncResult = { inserted: number; transfers: FoundTransfer[] };
 
-export async function syncPlaidIntoCashFlow(userId: string, store: BankTransaction[], removedIds: string[]): Promise<CashFlowSyncResult> {
+// The account the user lives out of when it's a savings account (pay lands there, bills
+// come out of it). It's treated like checking: arrivals and bills there aren't "saved" or
+// "taken out of savings"; only money that leaves it for investing counts as saved.
+export async function getCashHub(userId: string): Promise<string | null> {
+  return (await kvGet<{ accountId?: string | null }>(`cashhub:${userId}`))?.accountId ?? null;
+}
+
+export async function syncPlaidIntoCashFlow(userId: string, store: BankTransaction[], removedIds: string[], opts: { reclassify?: boolean } = {}): Promise<CashFlowSyncResult> {
   const admin = createAdminClient();
+  const hubId = await getCashHub(userId);
 
   // Once a transaction is in Cash Flow it stays. When Plaid "removes" one, the bank usually
   // reissued it under a new id (or dropped it from the feed for good — two paychecks went
@@ -165,6 +173,26 @@ export async function syncPlaidIntoCashFlow(userId: string, store: BankTransacti
     }
   }
 
+  // Money moving INTO the hub from the user's other accounts (the paycheck sweeping from
+  // checking into the hub, Chase → hub) is a transfer between spending accounts, not a save.
+  if (hubId) {
+    for (const out of posted) {
+      if (out.amount <= 0 || out.accountId === hubId) continue;
+      if (!["save", "transfer"].includes(classified.get(out.id)!.kind)) continue;
+      if (destOf.has(out.id)) { // already matched above — only the hub's own inflows change
+        if (destOf.get(out.id) === hubId) classified.set(out.id, { kind: "transfer" });
+        continue;
+      }
+      const inflow = posted.find((i) => i.accountId === hubId && i.amount < 0 && !pairedInflows.includes(i)
+        && Math.abs(i.amount + out.amount) < 0.005 && dayDiff(i.date, out.date) <= 4);
+      if (!inflow) continue;
+      pairedInflows.push(inflow);
+      destOf.set(out.id, hubId);
+      classified.set(out.id, { kind: "transfer" });
+      classified.set(inflow.id, { kind: "transfer" });
+    }
+  }
+
   // Which linked account a plain transfer landed in, when the other side is visible: both
   // sides are already "transfer", so the income pairing above never sees them.
   const usedIn = new Set(pairedInflows.map((t) => t.id));
@@ -209,7 +237,7 @@ export async function syncPlaidIntoCashFlow(userId: string, store: BankTransacti
   const acctById = new Map((accts ?? []).map((a) => [a.account_id as string, a]));
   const isSavingsAcct = (id: string) => {
     const a = acctById.get(id);
-    return !!a && a.type === "depository" && SAVINGS_SUBTYPE.test(String(a.subtype ?? ""));
+    return !!a && id !== hubId && a.type === "depository" && SAVINGS_SUBTYPE.test(String(a.subtype ?? ""));
   };
   const negativeSave = new Set<string>();
   const synthetic: { id: string; t: BankTransaction; amount: number; merchant: string }[] = [];
@@ -278,7 +306,7 @@ export async function syncPlaidIntoCashFlow(userId: string, store: BankTransacti
     if (have) {
       // Approved (✓) rows are settled: a later re-classification never deletes or re-sorts
       // them. Only a corrected date/amount from the bank is applied.
-      if (have.reviewed_at) {
+      if (have.reviewed_at && !opts.reclassify) {
         const keepSign = have.amount < 0 ? -amount : amount;
         if (have.txn_date !== t.date || Math.abs(have.amount - keepSign) >= 0.005) {
           await admin.from("cash_flow_transactions")

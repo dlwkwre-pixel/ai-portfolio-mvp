@@ -7,8 +7,9 @@ import { closestOccurrenceTo, fromDateOnly, toDateOnly } from "@/lib/planning/ca
 import { isPersonToPerson, merchantKey, NEW_PAYCHECK_BUCKET, type TxnKind } from "@/lib/planning/transactions";
 import { EXPENSE_CATEGORIES } from "@/lib/planning/expense-categories";
 import { isValidFrequency, frequencyForInterval, type BillMode } from "@/lib/planning/frequency";
-import { dismissPlaidTransaction, markPlaidAsIncome } from "@/lib/connections/plaid";
-import { kvAddIds } from "@/lib/kv";
+import { dismissPlaidTransaction, markPlaidAsIncome, syncUserCashFlow } from "@/lib/connections/plaid";
+import { kvAddIds, kvSet } from "@/lib/kv";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -1707,6 +1708,24 @@ export async function markTransactionAsIncome(id: string): Promise<{ error?: str
     // A refund paid into savings carried a "paid from savings" adjustment; income doesn't.
     await supabase.from("cash_flow_transactions").delete().eq("user_id", user.id).eq("external_id", `fromsavings:${row.external_id}`);
   }
+  revalidatePath("/planning");
+  return {};
+}
+
+// The savings account the user spends out of (pay lands there, bills come out of it), or
+// null for the usual checking-is-for-spending setup. Re-sorts existing bank transactions so
+// past months follow the new rule too.
+export async function setCashHub(accountId: string | null): Promise<{ error?: string }> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Not signed in." };
+  if (accountId !== null) {
+    const { data: acct } = await createAdminClient().from("bank_accounts")
+      .select("account_id").eq("user_id", user.id).eq("account_id", accountId).eq("type", "depository").maybeSingle();
+    if (!acct) return { error: "That account isn't one of your linked bank accounts." };
+  }
+  await kvSet(`cashhub:${user.id}`, { accountId }, 10 * 365 * 86_400_000);
+  await syncUserCashFlow(user.id, [], { reclassify: true });
   revalidatePath("/planning");
   return {};
 }

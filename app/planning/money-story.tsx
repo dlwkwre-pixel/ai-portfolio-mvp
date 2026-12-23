@@ -23,7 +23,7 @@ function snapshotChange(history: NetWorthSnapshot[], year: number, month: number
 }
 
 export default function MoneyStory({
-  income, spent, pendingPlanned = 0, setAside = 0, setAsideNotMoved = 0, setAsideLabels = [], saved, invested = null, year, month, fromMonth = month, netWorthHistory, isPrivate, rangeSwitch,
+  income, spent, pendingPlanned = 0, setAside = 0, setAsideNotMoved = 0, setAsideLabels = [], saved, invested = null, year, month, fromMonth = month, netWorthHistory, isPrivate, rangeSwitch, cashName = "checking",
 }: {
   income: number;
   spent: number;          // everyday spending recorded this month (bills that aren't monthly excluded)
@@ -39,6 +39,7 @@ export default function MoneyStory({
   netWorthHistory: NetWorthSnapshot[];
   isPrivate: boolean;
   rangeSwitch?: React.ReactNode;
+  cashName?: string;       // where leftover money sits: "checking", or the savings account they spend from
 }) {
   const money = (n: number) => (isPrivate ? "••••" : `$${Math.round(Math.abs(n)).toLocaleString()}`);
   const signed = (n: number) => (isPrivate ? "••••" : `${n >= 0 ? "+" : "−"}$${Math.round(Math.abs(n)).toLocaleString()}`);
@@ -59,7 +60,7 @@ export default function MoneyStory({
       ? { label: "Taken out of savings", value: money(saved), tone: "var(--amber)" }
       : { label: "Saved & invested", value: money(saved), tone: "var(--brand-blue)" },
     leftInChecking >= 0
-      ? { label: "Still in checking", value: money(leftInChecking), tone: "var(--text-primary)" }
+      ? { label: `Still in ${cashName}`, value: money(leftInChecking), tone: "var(--text-primary)" }
       : fundedFromCash
         ? { label: "From cash you already had", value: money(leftInChecking), tone: "var(--text-secondary)" }
         : { label: multi ? "Short" : "Short this month", value: money(leftInChecking), tone: "var(--red)" },
@@ -97,7 +98,7 @@ export default function MoneyStory({
         {setAside > 0.5 ? `${money(setAside)} ${multi ? "has been" : "is"} set aside ${span} for ${setAsideLabels.join(", ") || "bills that aren't monthly"}, earmarked in savings until the bill comes${setAsideNotMoved > 0.5 ? `; ${money(setAsideNotMoved)} of it is still in checking, so move it over` : ""}. ` : ""}
         {pendingPlanned > 0 ? `${money(pendingPlanned)} of planned bills isn't recorded yet and is held back from what's left. ` : ""}
         {fundedFromCash ? `You moved more to savings than ${multi ? "these months" : "this month"} left over, so ${money(leftInChecking)} came from cash you already had. ` : ""}
-        {leftInChecking > 0 ? `${money(leftInChecking)} is still in checking, so decide below where it should go.` : ""}
+        {leftInChecking > 0 ? `${money(leftInChecking)} is still in ${cashName}, so decide below where it should go.` : ""}
       </p>
       {change && (
         <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: "10px", display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "10px", flexWrap: "wrap" }}>

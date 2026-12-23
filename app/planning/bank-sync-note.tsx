@@ -3,12 +3,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { setCashHub } from "./planning-actions";
 
 // Money out: linked banks feed Cash Flow automatically. Opening the page syncs when the
 // last sync is stale; right after linking, Plaid can still be pulling history from the
 // bank, so it re-checks a few times and says what's happening instead of a bare "Synced".
 
-export type BankLinkInfo = { linked: boolean; lastSyncedAt: string | null; institutions: string[]; needsReconnect?: string[] };
+export type CashAccount = { id: string; label: string; savings: boolean; balance: number };
+export type BankLinkInfo = {
+  linked: boolean; lastSyncedAt: string | null; institutions: string[]; needsReconnect?: string[];
+  cashAccounts?: CashAccount[];
+  hub?: CashAccount | null; // savings account the user spends out of (see setCashHub)
+};
 
 type SyncResult = {
   synced?: number; total?: number; newTransactions?: number; loading?: number; error?: string;
@@ -48,6 +54,14 @@ export default function BankSyncNote({ info }: { info: BankLinkInfo }) {
   const router = useRouter();
   const [syncing, setSyncing] = useState(false);
   const [msg, setMsg] = useState<{ text: string; tone: "ok" | "info" | "err" } | null>(null);
+  const [hubSaving, setHubSaving] = useState(false);
+  async function chooseHub(id: string) {
+    setHubSaving(true);
+    const res = await setCashHub(id || null);
+    setHubSaving(false);
+    setMsg(res.error ? { text: res.error, tone: "err" } : { text: id ? "Got it. Money arriving there and bills paid from it no longer count as saved or taken out of savings; only what moves to investing counts as saved." : "Back to the usual setup: moving money into savings counts as saving.", tone: "ok" });
+    router.refresh();
+  }
   const rechecks = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -104,6 +118,17 @@ export default function BankSyncNote({ info }: { info: BankLinkInfo }) {
           {syncing ? "Syncing…" : "Sync now"}
         </button>
       </div>
+      {(info.cashAccounts ?? []).some((a) => a.savings) && (
+        <label style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", fontSize: "var(--text-xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>
+          <span>Where your pay lands and bills come out of:</span>
+          <select value={info.hub?.id ?? ""} disabled={hubSaving} onChange={(e) => void chooseHub(e.target.value)}
+            style={{ minHeight: "32px", padding: "0 8px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-subtle)", background: "var(--bg-elevated)", color: "var(--text-primary)", fontFamily: "var(--font-body)", fontSize: "var(--text-xs)" }}>
+            <option value="">My checking account (usual)</option>
+            {(info.cashAccounts ?? []).filter((a) => a.savings).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+          </select>
+          {hubSaving && <span>Re-sorting your transactions…</span>}
+        </label>
+      )}
       {msg && <span role="status" style={{ fontSize: "var(--text-xs)", color, fontFamily: "var(--font-body)", lineHeight: 1.5 }}>{msg.text}</span>}
       {(info.needsReconnect?.length ?? 0) > 0 && (
         <span style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontFamily: "var(--font-body)", lineHeight: 1.5 }}>

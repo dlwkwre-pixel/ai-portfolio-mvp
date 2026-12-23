@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { getCashHub } from "@/lib/connections/plaid-cash-flow";
 import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -119,7 +120,20 @@ async function loadBankLink(userId: string): Promise<BankLinkInfo | null> {
   if (!(await hasFeatureAccess(userId, "bank_connect").catch(() => false))) return null;
   const status = await getBankStatus(userId);
   const synced = status.connections.map((c) => c.lastSyncedAt).filter((d): d is string => !!d).sort();
+  const [{ data: cash }, hubId] = await Promise.all([
+    createAdminClient().from("bank_accounts").select("account_id, name, mask, subtype, balance_current")
+      .eq("user_id", userId).eq("type", "depository").neq("item_id", "manual"),
+    getCashHub(userId),
+  ]);
+  const cashAccounts = (cash ?? []).map((a) => ({
+    id: a.account_id as string,
+    label: `${a.name}${a.mask ? ` ··${a.mask}` : ""}`,
+    savings: /saving|money market/i.test(String(a.subtype ?? "")),
+    balance: Number(a.balance_current ?? 0),
+  }));
   return {
+    cashAccounts,
+    hub: cashAccounts.find((a) => a.id === hubId) ?? null,
     linked: status.connections.length > 0,
     lastSyncedAt: synced.length > 0 ? synced[synced.length - 1] : null,
     institutions: status.connections.map((c) => c.institution ?? "").filter(Boolean),
