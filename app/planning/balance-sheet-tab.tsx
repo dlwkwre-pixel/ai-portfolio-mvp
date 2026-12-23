@@ -2,6 +2,8 @@
 
 import { useCallback, useMemo, useState } from "react";
 import ItemHistoryModal, { type HistoryTarget } from "./item-history-modal";
+import VaultCard from "./vault-card";
+import type { VaultPile } from "./vault-scene";
 import IdleCashCard from "./idle-cash-card";
 import type { CashBenchmark } from "@/lib/market-data/treasury";
 import type { BalanceSheetItem, NetWorthSnapshot } from "./planning-actions";
@@ -47,6 +49,18 @@ export default function BalanceSheetOS({
   // Clicking a row's name opens its value over time.
   const [historyOf, setHistoryOf] = useState<HistoryTarget | null>(null);
   const closeHistory = useCallback(() => setHistoryOf(null), []);
+  // What the 3D vault stacks: every account you own (portfolios included) and every debt,
+  // with the month's change from historicalValues for the label.
+  const pctVsMonthAgo = (id: string, now: number) => {
+    const then = historicalValues[id];
+    return then != null && then > 0 && then !== now ? ((now - then) / then) * 100 : null;
+  };
+  const vaultPiles: VaultPile[] = [
+    ...portfolioAccounts.filter((pa) => pa.value > 0).map((pa) => ({ id: `portfolio:${pa.id}`, label: pa.name, value: pa.value, change: pctVsMonthAgo(pa.id, pa.value) })),
+    ...balanceItems.filter((i) => i.value > 0).map((i) => ({
+      id: i.id, label: i.label.replace(/\s*\(linked\)$/, ""), value: i.value, owed: i.is_liability, change: pctVsMonthAgo(i.id, i.value),
+    })),
+  ];
 
   const assets      = balanceItems.filter(i => !i.is_liability);
   const liabilities = balanceItems.filter(i => i.is_liability);
@@ -268,6 +282,9 @@ export default function BalanceSheetOS({
       )}
 
       {historyOf && <ItemHistoryModal target={historyOf} onClose={closeHistory} isPrivate={isPrivate} />}
+
+      <VaultCard netWorth={netWorth} isPrivate={isPrivate} piles={vaultPiles}
+        onSelect={(p) => setHistoryOf({ ref: p.id, label: p.label, isLiability: !!p.owed })} />
 
       {/* Zone 3 — Lists + Net Worth */}
       <div className="bso-z" style={{ background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-lg)", padding: "20px", animationDelay: "160ms" }}>
