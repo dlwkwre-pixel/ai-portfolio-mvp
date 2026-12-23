@@ -124,7 +124,7 @@ export default function BankSyncNote({ info }: { info: BankLinkInfo }) {
           <select value={info.hub?.id ?? ""} disabled={hubSaving} onChange={(e) => void chooseHub(e.target.value)}
             style={{ minHeight: "32px", padding: "0 8px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-subtle)", background: "var(--bg-elevated)", color: "var(--text-primary)", fontFamily: "var(--font-body)", fontSize: "var(--text-xs)" }}>
             <option value="">My checking account (usual)</option>
-            {(info.cashAccounts ?? []).filter((a) => a.savings).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+            {(info.cashAccounts ?? []).filter((a) => a.savings).map((a) => <option key={a.id} value={a.id}>{`${a.label} ($${Math.round(a.balance).toLocaleString()})`}</option>)}
           </select>
           {hubSaving && <span>Re-sorting your transactions…</span>}
         </label>

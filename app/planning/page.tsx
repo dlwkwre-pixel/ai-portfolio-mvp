@@ -121,16 +121,23 @@ async function loadBankLink(userId: string): Promise<BankLinkInfo | null> {
   const status = await getBankStatus(userId);
   const synced = status.connections.map((c) => c.lastSyncedAt).filter((d): d is string => !!d).sort();
   const [{ data: cash }, hubId] = await Promise.all([
-    createAdminClient().from("bank_accounts").select("account_id, name, mask, subtype, balance_current")
+    createAdminClient().from("bank_accounts").select("account_id, item_id, name, mask, subtype, balance_current")
       .eq("user_id", userId).eq("type", "depository").neq("item_id", "manual"),
     getCashHub(userId),
   ]);
-  const cashAccounts = (cash ?? []).map((a) => ({
-    id: a.account_id as string,
-    label: `${a.name}${a.mask ? ` ··${a.mask}` : ""}`,
-    savings: /saving|money market/i.test(String(a.subtype ?? "")),
-    balance: Number(a.balance_current ?? 0),
-  }));
+  // Bank name + title case, so Robinhood's "Savings ··3965" can't be mistaken for another bank's.
+  const bankOf = new Map(status.connections.map((c) => [c.itemId, c.institution ?? ""]));
+  const titleCase = (t: string) => t.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+  const cashAccounts = (cash ?? []).map((a) => {
+    const bank = bankOf.get(a.item_id as string) ?? "";
+    const name = titleCase(String(a.name ?? "Account"));
+    return {
+      id: a.account_id as string,
+      label: `${bank && !name.toLowerCase().includes(bank.toLowerCase()) ? `${bank} ` : ""}${name}${a.mask ? ` ··${a.mask}` : ""}`,
+      savings: /saving|money market/i.test(String(a.subtype ?? "")),
+      balance: Number(a.balance_current ?? 0),
+    };
+  });
   return {
     cashAccounts,
     hub: cashAccounts.find((a) => a.id === hubId) ?? null,
