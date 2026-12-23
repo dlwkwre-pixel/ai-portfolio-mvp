@@ -2,7 +2,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import type { BankTransaction } from "./plaid";
 import { getDismissedPlaidIds, getPlaidAsIncomeIds, getSeenTransferIds, markTransfersSeen } from "./plaid";
 import { findDuplicateAccounts } from "./account-dedupe";
-import { kvSet } from "@/lib/kv";
+import { kvSet, kvGetIds, kvAddIds, kvGet } from "@/lib/kv";
 import {
   cleanMerchant, findDuplicates, merchantKey, suggestBucket, looksLikeSave, looksLikeTransfer, looksLikeRefund,
   type CashFlowTransaction, type MerchantRule, type ParsedTxn, type TxnKind,
@@ -83,13 +83,14 @@ export type CashFlowSyncResult = { inserted: number; transfers: FoundTransfer[] 
 export async function syncPlaidIntoCashFlow(userId: string, store: BankTransaction[], removedIds: string[]): Promise<CashFlowSyncResult> {
   const admin = createAdminClient();
 
-  if (removedIds.length > 0) {
-    const withSynthetic = removedIds.flatMap((id) => [id, `tosavings:${id}`, `fromsavings:${id}`]);
-    for (let i = 0; i < withSynthetic.length; i += 200) {
-      await admin.from("cash_flow_transactions").delete()
-        .eq("user_id", userId).eq("source", "plaid").in("external_id", withSynthetic.slice(i, i + 200));
-    }
-  }
+  // Once a transaction is in Cash Flow it stays. When Plaid "removes" one, the bank usually
+  // reissued it under a new id (or dropped it from the feed for good — two paychecks went
+  // missing that way). Deleting it made approved rows vanish and come back unreviewed, so
+  // instead the row is kept and remembered as orphaned; a reissue that matches it (same
+  // direction and amount, within a few days) takes it over below instead of adding a copy.
+  const orphanKey = `plaidorphans:${userId}`;
+  if (removedIds.length > 0) await kvAddIds(orphanKey, removedIds);
+  const orphanIds = new Set(await kvGetIds(orphanKey));
 
   const [{ data: accts }, { data: conns }, dismissed] = await Promise.all([
     admin.from("bank_accounts").select("account_id, item_id, name, official_name, mask, type, subtype").eq("user_id", userId),
@@ -113,7 +114,7 @@ export async function syncPlaidIntoCashFlow(userId: string, store: BankTransacti
   const minDate = posted.reduce((m, t) => (t.date < m ? t.date : m), posted[0].date);
   const [{ data: existingRows, error: exErr }, { data: items }, { data: rules }] = await Promise.all([
     admin.from("cash_flow_transactions")
-      .select("id, txn_date, period_year, period_month, description, merchant, amount, direction, cash_flow_item_id, source, import_batch_id, note, external_id")
+      .select("id, txn_date, period_year, period_month, description, merchant, amount, direction, cash_flow_item_id, source, import_batch_id, note, external_id, reviewed_at")
       .eq("user_id", userId).gte("txn_date", minDate),
     admin.from("cash_flow_items").select("id, label, type, category, amount").eq("user_id", userId),
     admin.from("cash_flow_merchant_rules").select("merchant_key, cash_flow_item_id").eq("user_id", userId),
@@ -275,6 +276,17 @@ export async function syncPlaidIntoCashFlow(userId: string, store: BankTransacti
     const amount = Math.abs(t.amount);
     const have = byExternal.get(t.id);
     if (have) {
+      // Approved (✓) rows are settled: a later re-classification never deletes or re-sorts
+      // them. Only a corrected date/amount from the bank is applied.
+      if (have.reviewed_at) {
+        const keepSign = have.amount < 0 ? -amount : amount;
+        if (have.txn_date !== t.date || Math.abs(have.amount - keepSign) >= 0.005) {
+          await admin.from("cash_flow_transactions")
+            .update({ txn_date: t.date, period_year: Number(t.date.slice(0, 4)), period_month: Number(t.date.slice(5, 7)), amount: keepSign, updated_at: new Date().toISOString() })
+            .eq("id", have.id).eq("user_id", userId);
+        }
+        continue;
+      }
       if (kind === "transfer") {
         // Now known to be a move between the user's own accounts — not income/spending.
         await admin.from("cash_flow_transactions").delete().eq("id", have.id).eq("user_id", userId);
@@ -340,9 +352,22 @@ export async function syncPlaidIntoCashFlow(userId: string, store: BankTransacti
   const manualPaid = others.filter((r) => r.source === "manual" && r.direction === "out" && r.cash_flow_item_id);
   const usedManual = new Set<string>();
 
+  const orphans = existing.filter((r) => r.source === "plaid" && r.external_id && orphanIds.has(r.external_id));
+  const adopted: { row: Row; newId: string; date: string }[] = [];
+  const takeOrphan = (t: BankTransaction, parsed: ParsedTxn): Row | null => {
+    const direction = parsed.kind === "income" ? "in" : parsed.kind === "save" ? "save" : "out";
+    const amount = parsed.kind === "refund" || negativeSave.has(t.id) ? -parsed.amount : parsed.amount;
+    const days = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000;
+    const match = orphans.find((r) => !adopted.some((x) => x.row.id === r.id)
+      && r.direction === direction && Math.abs(Math.abs(r.amount) - Math.abs(amount)) < 0.01 && days(r.txn_date, t.date) <= 5);
+    if (match) adopted.push({ row: match, newId: t.id, date: t.date });
+    return match ?? null;
+  };
+
   const records: Record<string, unknown>[] = [];
   candidates.forEach(({ t, parsed }, i) => {
     if (dupIdx.has(i)) return;
+    if (takeOrphan(t, parsed)) return;
     // Plaid's INCOME_WAGES is as good a payroll signal as "PAYROLL" in the description.
     const bucket = parsed.kind === "save" ? null
       : suggestBucket({ ...parsed, description: `${parsed.description} ${t.detailed === "INCOME_WAGES" ? "payroll" : ""}` }, bucketItems, ruleList);
@@ -370,6 +395,29 @@ export async function syncPlaidIntoCashFlow(userId: string, store: BankTransacti
   // Plain inserts — rows already present were filtered out above (byExternal), so this
   // doesn't depend on ON CONFLICT matching a particular index shape. If a concurrent sync
   // got there first, the unique index rejects the chunk; retry row by row and skip those.
+  // Re-point adopted rows (and their savings bookkeeping rows) at the reissued transaction,
+  // keeping their bucket and approval.
+  for (const { row, newId, date } of adopted) {
+    const oldId = row.external_id as string;
+    await admin.from("cash_flow_transactions")
+      .update({ external_id: newId, txn_date: date, period_year: Number(date.slice(0, 4)), period_month: Number(date.slice(5, 7)), updated_at: new Date().toISOString() })
+      .eq("id", row.id).eq("user_id", userId);
+    for (const prefix of ["tosavings", "fromsavings"]) {
+      const newSynthetic = `${prefix}:${newId}`;
+      const pending = syntheticRecords.findIndex((r) => r.external_id === newSynthetic);
+      const { data: oldRow } = await admin.from("cash_flow_transactions").select("id").eq("user_id", userId).eq("external_id", `${prefix}:${oldId}`).maybeSingle();
+      if (oldRow) {
+        await admin.from("cash_flow_transactions").update({ external_id: newSynthetic }).eq("id", oldRow.id).eq("user_id", userId);
+        if (pending >= 0) syntheticRecords.splice(pending, 1);
+      }
+    }
+  }
+  if (adopted.length > 0) {
+    const left = (await kvGet<{ ids?: string[] }>(orphanKey))?.ids ?? [];
+    const taken = new Set(adopted.map((a) => a.row.external_id as string));
+    await kvSet(orphanKey, { ids: left.filter((id) => !taken.has(id)) });
+  }
+
   records.push(...syntheticRecords);
   let inserted = 0;
   for (let i = 0; i < records.length; i += 200) {
