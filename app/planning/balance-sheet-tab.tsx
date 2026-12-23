@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
+import ItemHistoryModal, { type HistoryTarget } from "./item-history-modal";
 import IdleCashCard from "./idle-cash-card";
 import type { CashBenchmark } from "@/lib/market-data/treasury";
 import type { BalanceSheetItem, NetWorthSnapshot } from "./planning-actions";
@@ -43,6 +44,9 @@ export default function BalanceSheetOS({
   isPrivate: boolean;
 }) {
   const ph = (v: string) => isPrivate ? "••••" : v;
+  // Clicking a row's name opens its value over time.
+  const [historyOf, setHistoryOf] = useState<HistoryTarget | null>(null);
+  const closeHistory = useCallback(() => setHistoryOf(null), []);
 
   const assets      = balanceItems.filter(i => !i.is_liability);
   const liabilities = balanceItems.filter(i => i.is_liability);
@@ -263,6 +267,8 @@ export default function BalanceSheetOS({
         </div>
       )}
 
+      {historyOf && <ItemHistoryModal target={historyOf} onClose={closeHistory} isPrivate={isPrivate} />}
+
       {/* Zone 3 — Lists + Net Worth */}
       <div className="bso-z" style={{ background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-lg)", padding: "20px", animationDelay: "160ms" }}>
         <LinkedDuplicatesReview balanceItems={balanceItems} portfolioAccounts={portfolioAccounts} isPrivate={isPrivate} />
@@ -288,7 +294,10 @@ export default function BalanceSheetOS({
               <div key={pa.id} style={{ display: "flex", alignItems: "center", gap: "12px", padding: "10px 0", borderBottom: "1px solid var(--border-subtle)" }}>
                 <div style={{ width: "6px", height: "6px", borderRadius: "50%", background: "var(--green)", flexShrink: 0 }} />
                 <span style={{ flex: 1, fontSize: "13px", color: "var(--text-primary)", fontFamily: "var(--font-body)", display: "flex", alignItems: "center", gap: "7px", minWidth: 0 }}>
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{pa.name}</span>
+                  <button type="button" onClick={() => setHistoryOf({ ref: `portfolio:${pa.id}`, label: pa.name, isLiability: false })} title={`See ${pa.name} over time`}
+                    style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minHeight: "32px", padding: 0, border: "none", background: "none", cursor: "pointer", color: "var(--text-primary)", font: "inherit", textAlign: "left", textDecoration: "underline", textDecorationColor: "var(--border-subtle)", textUnderlineOffset: "3px" }}>
+                    {pa.name}
+                  </button>
                   <span style={{ fontSize: "10px", fontWeight: 600, color: "var(--brand-blue)", background: "rgba(14,165,160,0.1)", border: "1px solid rgba(14,165,160,0.25)", padding: "1px 6px", borderRadius: "999px", flexShrink: 0, whiteSpace: "nowrap" }}>BuyTune{pa.account_type ? ` · ${pa.account_type}` : ""}</span>
                   <span title={meta.note} style={{ fontSize: "10px", fontWeight: 600, color: meta.color, background: `color-mix(in oklch, ${meta.color} 14%, transparent)`, border: `1px solid color-mix(in oklch, ${meta.color} 35%, transparent)`, padding: "1px 6px", borderRadius: "999px", flexShrink: 0, whiteSpace: "nowrap" }}>{meta.label}</span>
                 </span>
@@ -301,7 +310,8 @@ export default function BalanceSheetOS({
               </div>
             );
           })}
-          {assets.map(item => <LineItemRow key={item.id} item={item} type="balance" onDelete={deleteBalanceSheetItem} isPrivate={isPrivate} historicalValue={historicalValues[item.id]} rate={accountRates[item.id] ?? null} />)}
+          {assets.map(item => <LineItemRow key={item.id} item={item} type="balance" onDelete={deleteBalanceSheetItem} isPrivate={isPrivate} historicalValue={historicalValues[item.id]} rate={accountRates[item.id] ?? null}
+            onShowHistory={() => setHistoryOf({ ref: item.id, label: item.label, isLiability: false })} />)}
           <div style={{ marginTop: "10px" }}><AddItemRow type="balance" placeholder="e.g. Checking account" onAdd={addBalanceSheetItem} /></div>
         </div>
         <div style={{ marginBottom: "20px", paddingTop: "4px", borderTop: "1px solid var(--border-subtle)" }}>
@@ -309,7 +319,8 @@ export default function BalanceSheetOS({
             <span style={{ fontSize: "11px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>Liabilities</span>
             <span style={{ fontFamily: "var(--font-mono)", fontSize: "13px", color: totalLiabilities > 0 ? "oklch(0.65 0.18 25)" : "var(--text-muted)", fontWeight: 600 }}>{ph(fmt(totalLiabilities))}</span>
           </div>
-          {liabilities.map(item => <LineItemRow key={item.id} item={item} type="balance" onDelete={deleteBalanceSheetItem} isPrivate={isPrivate} historicalValue={historicalValues[item.id]} rate={accountRates[item.id] ?? null} />)}
+          {liabilities.map(item => <LineItemRow key={item.id} item={item} type="balance" onDelete={deleteBalanceSheetItem} isPrivate={isPrivate} historicalValue={historicalValues[item.id]} rate={accountRates[item.id] ?? null}
+            onShowHistory={() => setHistoryOf({ ref: item.id, label: item.label, isLiability: true })} />)}
           <div style={{ marginTop: "10px" }}><AddItemRow type="balance" sectionType="liability" placeholder="e.g. Student loan" onAdd={addBalanceSheetItem} /></div>
         </div>
         <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: "16px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>

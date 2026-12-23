@@ -1712,6 +1712,16 @@ export async function markTransactionAsIncome(id: string): Promise<{ error?: str
   return {};
 }
 
+// History behind one balance sheet row, for its growth chart.
+export async function getBalanceItemHistory(ref: string): Promise<{ points: { date: string; value: number }[]; note: string | null; error?: string }> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { points: [], note: null, error: "Not signed in." };
+  if (typeof ref !== "string" || ref.length === 0 || ref.length > 200) return { points: [], note: null, error: "Unknown item." };
+  const { getItemHistory } = await import("@/lib/planning/item-history");
+  return getItemHistory(user.id, ref);
+}
+
 // The savings account the user spends out of (pay lands there, bills come out of it), or
 // null for the usual checking-is-for-spending setup. Re-sorts existing bank transactions so
 // past months follow the new rule too.

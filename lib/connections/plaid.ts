@@ -273,6 +273,12 @@ export async function syncBankConnection(
       iso_currency: a.balances?.iso_currency_code ?? "USD",
       updated_at: new Date().toISOString(),
     }, { onConflict: "account_id" }).then((r) => r, () => ({}));
+    // Daily balance history for the balance sheet's growth chart. Lazy import: item-history
+    // imports this module.
+    try {
+      const { recordBalancePoint } = await import("@/lib/planning/item-history");
+      await recordBalancePoint(userId, a.account_id, a.balances?.current ?? null);
+    } catch { /* best-effort */ }
   }
   await admin.from("bank_connections")
     .update({ last_synced_at: new Date().toISOString(), last_error: null, updated_at: new Date().toISOString() })

@@ -394,7 +394,7 @@ export function AddItemRow({
 
 export function LineItemRow({
   item, type, onDelete, isPrivate = false, editTitle,
-  paidStatus, onMarkPaid, onClearPaid, historicalValue, rate,
+  paidStatus, onMarkPaid, onClearPaid, historicalValue, rate, onShowHistory,
 }: {
   item: BalanceSheetItem | CashFlowItem;
   type: "balance" | "cashflow";
@@ -412,6 +412,8 @@ export function LineItemRow({
   historicalValue?: number | null;
   // Balance-sheet-only — APY/APR the user set (account_rates). undefined = no chip.
   rate?: number | null;
+  // Balance-sheet-only — opens the row's growth chart.
+  onShowHistory?: () => void;
 }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
@@ -527,7 +529,14 @@ export function LineItemRow({
     }}>
       <div style={{ width: "6px", height: "6px", borderRadius: "50%", background: accentColor, flexShrink: 0 }} />
       <span style={{ flex: 1, fontSize: "13px", color: "var(--text-primary)", fontFamily: "var(--font-body)", display: "flex", alignItems: "center", gap: "7px", minWidth: 0 }}>
-        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.label}</span>
+        {onShowHistory ? (
+          <button type="button" onClick={onShowHistory} title={`See ${item.label} over time`}
+            style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minHeight: "32px", padding: 0, border: "none", background: "none", cursor: "pointer", color: "var(--text-primary)", font: "inherit", textAlign: "left", textDecoration: "underline", textDecorationColor: "var(--border-subtle)", textUnderlineOffset: "3px" }}>
+            {item.label}
+          </button>
+        ) : (
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.label}</span>
+        )}
         {!isBalance && (cf as CashFlowItem).is_variable && (
           <span style={{ fontSize: "10px", fontWeight: 600, color: "var(--brand-blue)", background: "rgba(14,165,160,0.1)", border: "1px solid rgba(14,165,160,0.25)", padding: "1px 6px", borderRadius: "var(--radius-full, 999px)", flexShrink: 0, textTransform: "uppercase", letterSpacing: "0.04em" }}>~ Variable</span>
         )}
