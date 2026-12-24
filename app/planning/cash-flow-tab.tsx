@@ -33,6 +33,7 @@ import BillScheduleEditor from "./bill-schedule-editor";
 import PaceGuide, { type PaceData } from "./pace-guide";
 import MoneyStory from "./money-story";
 import BankSyncNote, { type BankLinkInfo } from "./bank-sync-note";
+import BudgetSuggestions, { type BudgetSuggestion } from "./budget-suggestions";
 import AddTransactionForm from "./add-transaction-form";
 import { deleteImportBatch, updateTransactionBucket, deleteTransaction } from "./planning-actions";
 import TransactionImportPanel, { type ImportSavedSummary } from "./transaction-import-panel";
@@ -1545,6 +1546,30 @@ export default function CashFlowOS({
   const prevMonth = (prevPeriod % 12) + 1;
   const showCloseOut = transactions.length > 0 || expenseActuals.length > 0;
   const prevClose = monthCloses.find(c => c.period_year === prevYear && c.period_month === prevMonth) ?? null;
+  // "Suggest my budget": monthly lines whose plan is far from their typical month (the median
+  // of the last four finished months with anything recorded; nothing recorded = $0 spent).
+  const budgetSuggestions: BudgetSuggestion[] = (() => {
+    const tracked = Array.from(new Set(expenseActuals.map((a) => a.period_year * 12 + (a.period_month - 1))))
+      .filter((p) => p < nowPeriod).sort((a, b) => b - a).slice(0, 4).sort((a, b) => a - b);
+    if (tracked.length < 3) return [];
+    const median = (xs: number[]) => { const v = [...xs].sort((a, b) => a - b); const m = Math.floor(v.length / 2); return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
+    return expenseItems
+      .filter((i) => i.frequency === "monthly")
+      .flatMap((i) => {
+        const months = tracked.map((p) => ({ label: MONTH_NAMES[p % 12].slice(0, 3), amount: Math.max(0, actualsIndex.get(`${i.id}|${Math.floor(p / 12)}|${(p % 12) + 1}`) ?? 0) }));
+        // Lumpy lines (a doctor's visit some months, nothing the rest) would have a $0 middle
+        // month; their average is the honest monthly figure.
+        const amounts = months.map((m) => m.amount);
+        const mid = median(amounts);
+        const typical = Math.round((mid === 0 && amounts.some((a) => a > 0) ? amounts.reduce((x, y) => x + y, 0) / amounts.length : mid) / 5) * 5;
+        const current = i.amount;
+        const off = Math.abs(typical - current);
+        if (off < 20 || off < current * 0.15) return [];
+        return [{ id: i.id, label: i.label, current, suggested: typical, months }];
+      })
+      .sort((a, b) => Math.abs(b.suggested - b.current) - Math.abs(a.suggested - a.current));
+  })();
+
   const prevFacts = (() => {
     if (!showCloseOut) return null;
     const inc = incomeFor(prevYear, prevMonth);
@@ -2482,6 +2507,8 @@ export default function CashFlowOS({
           </div>
         </div>
       )}
+
+      <BudgetSuggestions suggestions={budgetSuggestions} isPrivate={isPrivate} />
 
       <CfSectionTitle step="3" title="Left over" hint="Income minus spending, and where it should go." />
       <SinkingFunds funds={sinkingFunds} isPrivate={isPrivate} />

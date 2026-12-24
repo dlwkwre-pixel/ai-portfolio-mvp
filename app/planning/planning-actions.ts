@@ -666,6 +666,42 @@ export async function setBillSchedule(input: {
   return {};
 }
 
+// "Suggest my budget": set monthly lines to what they typically run, from this month on.
+// Earlier months keep the budget they had (history is seeded with the old amount first).
+export async function applyBudgetSuggestions(changes: { id: string; amount: number }[]): Promise<{ error?: string; applied?: number }> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Not authenticated." };
+  if (!Array.isArray(changes) || changes.length === 0 || changes.length > 50) return { error: "Nothing to apply." };
+  const now = new Date();
+  let applied = 0;
+  for (const c of changes) {
+    const amount = Math.round(Number(c.amount) * 100) / 100;
+    if (typeof c.id !== "string" || !Number.isFinite(amount) || amount < 0 || amount > 1_000_000) continue;
+    const { data: item } = await supabase.from("cash_flow_items")
+      .select("id, amount, frequency, type").eq("id", c.id).eq("user_id", user.id).maybeSingle();
+    if (!item || item.type !== "expense" || item.frequency !== "monthly") continue;
+    const { error } = await supabase.from("cash_flow_items")
+      .update({ amount, updated_at: now.toISOString() }).eq("id", c.id).eq("user_id", user.id);
+    if (error) return { error: error.message };
+    const { data: existingHistory } = await supabase.from("cash_flow_budget_history")
+      .select("id").eq("item_id", c.id).limit(1).maybeSingle();
+    if (!existingHistory) {
+      await supabase.from("cash_flow_budget_history").insert({
+        user_id: user.id, item_id: c.id, amount: Number(item.amount), frequency: item.frequency,
+        effective_year: 2000, effective_month: 1,
+      });
+    }
+    await supabase.from("cash_flow_budget_history").upsert({
+      user_id: user.id, item_id: c.id, amount, frequency: "monthly",
+      effective_year: now.getFullYear(), effective_month: now.getMonth() + 1,
+    }, { onConflict: "item_id,effective_year,effective_month" });
+    applied++;
+  }
+  revalidatePath("/planning");
+  return { applied };
+}
+
 export async function deleteCashFlowItem(id: string): Promise<{ error?: string }> {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
