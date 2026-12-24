@@ -125,61 +125,6 @@ function groupForBudget(items: ImportedItem[], existingItems: CashFlowItem[]): B
   });
 }
 
-// Builds budget-line suggestions from already-logged expense_actuals instead of a
-// freshly parsed statement — every actuals row already belongs to an existing
-// cash_flow_item (StatementImportPanel only ever logs against a matched item), so
-// this is strictly a refresh of existing items' amounts, not new-category discovery.
-function groupForBudgetFromActuals(
-  actuals: ExpenseActual[],
-  existingItems: CashFlowItem[],
-  windowMonths: number = 12
-): BudgetGroupRow[] {
-  const relevant = actuals.filter((a) => a.cash_flow_item_id !== null);
-  const byItem = new Map<string, ExpenseActual[]>();
-  for (const a of relevant) {
-    const list = byItem.get(a.cash_flow_item_id!) ?? [];
-    list.push(a);
-    byItem.set(a.cash_flow_item_id!, list);
-  }
-
-  const rows: BudgetGroupRow[] = [];
-
-  for (const [itemId, itemActuals] of byItem) {
-    const item = existingItems.find((i) => i.id === itemId);
-    if (!item) continue; // item since deleted, actuals orphaned
-
-    // Per-item window — NOT computed globally across all items. A user who's logged
-    // Rent for 12 months and just added "Coffee" this month must not have Coffee's
-    // one month divided by Rent's 12-month history (would understate it ~12x).
-    //
-    // The window spans this item's own first-to-last LOGGED occurrence — it does NOT
-    // extend to today. A user who logged Rent every month Jan-Mar and hasn't logged
-    // it since must not have Apr-today silently counted as "$0 spent" (they're
-    // "not logged yet," not "confirmed zero") — that's what was previously dragging
-    // a consistent $1,309/mo down toward $1,000 whenever recent months were unlogged.
-    // total-spent-over-the-observed-span / span is still the right monthly-equivalent
-    // for a genuinely irregular expense (a semi-annual insurance payment logged twice,
-    // 6 months apart, naturally produces a 6-month span) without needing to detect or
-    // model cadence — it just no longer invents phantom months past the last real entry.
-    const periods = itemActuals.map((a) => a.period_year * 12 + (a.period_month - 1)).sort((a, b) => a - b);
-    const earliest = periods[0];
-    const latest = periods[periods.length - 1];
-    const monthsElapsed = Math.max(1, Math.min(windowMonths, latest - earliest + 1));
-    const cutoff = latest - monthsElapsed + 1;
-    const inWindow = itemActuals.filter((a) => a.period_year * 12 + (a.period_month - 1) >= cutoff);
-    const total = inWindow.reduce((s, a) => s + a.actual_amount, 0);
-    const average = Math.round((total / monthsElapsed) * 100) / 100;
-
-    rows.push({
-      id: itemId, label: item.label, category: categoryOf(item), amount: average,
-      merchants: [], isSubscription: categoryOf(item) === "Subscriptions",
-      selected: true, // opt-OUT — every row is an existing item by construction; the review table's delta + coverage badges are what make that safe
-      existingId: item.id, existingAmount: toMonthly(item.amount, item.frequency), existingLabel: item.label,
-      monthsElapsed, monthsWithData: inWindow.length,
-    });
-  }
-  return rows.sort((a, b) => a.label.localeCompare(b.label));
-}
 
 // ── Shared budget review table ──────────────────────────────────────────────
 // Used by both AiImportPanel (statement paste) and ActualsRefreshPanel (already-
@@ -1071,8 +1016,6 @@ export default function CashFlowOS({
   emergencyFundExpenseBasis: number; // effectiveExpenses — matches Plan401kSection's basis, NOT the narrower monthlyExpenses prop above
   k401EmployeeMonthly?: number;    // employee 401(k) deferral planning-client subtracts from income items to get effectiveIncome
 }) {
-  const [cfExpanded, setCfExpanded] = useState(false);
-  const cfAdvanced = !guided || cfExpanded;
   const router = useRouter();
   const now = new Date();
   const [selYear, setSelYear] = useState(now.getFullYear());
@@ -1106,7 +1049,7 @@ export default function CashFlowOS({
     const r: SectionRange | null = m === "ytd" ? "ytd" : m === "monthly" ? "month" : null;
     if (r) { setIncomeRange(r); setBvaRange(r); setStoryRange(r); }
   };
-  const [showCal, setShowCal] = useState(false);
+  const [insightTab, setInsightTab] = useState<"trend" | "recurring" | "plan" | "calendar">("trend");
   const [addingIncome, setAddingIncome] = useState(false);
 
   const ytdMonths = selYear < now.getFullYear() ? 12 : now.getMonth() + 1;
@@ -2455,6 +2398,18 @@ export default function CashFlowOS({
             <div style={{ fontFamily: "var(--font-mono)", fontSize: "22px", fontWeight: 700, color: headlineColor, lineHeight: 1 }}>
               {ph(fmt(forecast.availableToInvest))}
             </div>
+            {showReceived && (
+              <div style={{ fontSize: "11px", color: "var(--text-secondary)", fontFamily: "var(--font-body)", marginTop: "4px" }}>
+                {`Counts ${fmt(selIncome.upcomingRegular)} of pay that hasn't arrived yet (${selIncome.upcomingCount} paycheck${selIncome.upcomingCount === 1 ? "" : "s"}). Wait for it to land before investing this.`}
+              </div>
+            )}
+            {nothingLogged && (
+              <div style={{ fontSize: "11px", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", marginTop: "4px", fontStyle: "italic" }}>
+                Nothing&apos;s recorded for {MONTH_NAMES[selMonth - 1]} yet, so this is a projection from your plan, not a real number. Import or add transactions in Money out to confirm it.
+              </div>
+            )}
+            <details style={{ marginTop: "6px" }}>
+              <summary style={{ cursor: "pointer", fontSize: "11px", color: "var(--brand-blue)", fontWeight: 600, fontFamily: "var(--font-body)", minHeight: "28px", display: "flex", alignItems: "center" }}>How this is figured</summary>
             <div style={{ fontSize: "11px", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", marginTop: "4px" }}>
               {fmt(selIncome.total)} income{selIncome.extras > 0 ? ` (incl. ${fmt(selIncome.extras)} extra)` : ""} −{" "}
               {monthlyPerf.loggedCount === monthlyPerf.totalCount
@@ -2467,11 +2422,6 @@ export default function CashFlowOS({
                 : savedBeyondReserve > 0 ? ` − ${fmt(savedBeyondReserve)} already saved${reserveThisMonth > 0.5 ? " (beyond the bill set-aside)" : ""}` : ""}
               {forecast.reservedForEmergencyFund > 0 ? ` − ${fmt(forecast.reservedForEmergencyFund)} reserved for emergency fund` : ""}
             </div>
-            {showReceived && (
-              <div style={{ fontSize: "11px", color: "var(--text-secondary)", fontFamily: "var(--font-body)", marginTop: "4px" }}>
-                {`Counts ${fmt(selIncome.upcomingRegular)} of pay that hasn't arrived yet (${selIncome.upcomingCount} paycheck${selIncome.upcomingCount === 1 ? "" : "s"}). Wait for it to land before investing this.`}
-              </div>
-            )}
             {savedBeyondReserve > 0 && (
               <div style={{ fontSize: "11px", color: "var(--green)", fontFamily: "var(--font-body)", marginTop: "4px" }}>
                 {investedThisMonth !== null
@@ -2484,16 +2434,12 @@ export default function CashFlowOS({
                 This assumes you&apos;ll spend the rest of your budget. Add this month&apos;s transactions in Money out for a real number.
               </div>
             )}
-            {nothingLogged && (
-              <div style={{ fontSize: "11px", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", marginTop: "4px", fontStyle: "italic" }}>
-                Nothing&apos;s recorded for {MONTH_NAMES[selMonth - 1]} yet, so this is a projection from your plan, not a real number. Import or add transactions in Money out to confirm it.
-              </div>
-            )}
             {forecast.reservedForEmergencyFund === 0 && !nothingLogged && monthlyPerf.surplus > 0 && (
               <div style={{ fontSize: "11px", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", marginTop: "4px" }}>
                 Matches the Savings row in your 50/30/20 balance under Insights.
               </div>
             )}
+            </details>
             {monthlyPerf.surplus > 0 && forecast.freeCash < 0 && (
               <div style={{ fontSize: "11px", color: "oklch(0.65 0.18 25)", fontFamily: "var(--font-body)", marginTop: "6px" }}>
                 ⚠ Your bills right now exceed your cash on hand — this figure reflects {MONTH_NAMES[selMonth - 1]}&apos;s performance, not your current liquidity.
@@ -2621,14 +2567,6 @@ export default function CashFlowOS({
       })()}
 
       <CfSectionTitle title="Insights" hint="Patterns across your plan and recent months." />
-      {guided && !cfExpanded && (
-        <button type="button" onClick={() => setCfExpanded(true)}
-          style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", width: "100%", padding: "11px 0", borderRadius: "var(--radius-lg)", border: "1px dashed var(--border-subtle)", background: "var(--bg-surface)", color: "var(--text-secondary)", fontSize: "12px", fontFamily: "var(--font-body)", cursor: "pointer", marginBottom: "10px" }}>
-          Show insights (flow chart, 50/30/20, bill calendar)
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 6l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" /></svg>
-        </button>
-      )}
-      {cfAdvanced && (<>
       {/* Atlas Insight Strip */}
       {(effectiveIncome > 0 || monthlyExpenses > 0) && (
         <div className="cfo-zone" style={{
@@ -2649,14 +2587,32 @@ export default function CashFlowOS({
         </div>
       )}
 
-      {/* Plan-only views (they show the monthly plan, not this month) — folded so the
-          month's real numbers come first. */}
-      <details className="cfo-zone" style={{ background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-lg)", padding: "12px 18px", marginBottom: "10px" }}>
-        <summary style={{ cursor: "pointer", fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-primary)", fontFamily: "var(--font-body)", minHeight: "32px", display: "flex", alignItems: "center" }}>
-          {"Your plan at a glance"}
-          <span style={{ fontWeight: 400, color: "var(--text-tertiary)", fontSize: "var(--text-xs)", marginLeft: "8px" }}>money flow chart and 50/30/20, based on your monthly plan</span>
-        </summary>
-        <div style={{ marginTop: "10px" }}>
+      {/* One card, four views: trend, recurring bills, the plan, and the calendar. */}
+      <div role="tablist" aria-label="Insights" style={{ display: "flex", gap: "2px", padding: "2px", marginBottom: "8px", width: "fit-content", maxWidth: "100%", overflowX: "auto", background: "var(--surface-005)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-md)" }}>
+        {([["trend", "Spending trend"], ["recurring", "Bills & subscriptions"], ["plan", "Plan at a glance"], ["calendar", "Bill calendar"]] as const).map(([id, label]) => (
+          <button key={id} type="button" role="tab" aria-selected={insightTab === id} onClick={() => setInsightTab(id)}
+            style={{ minHeight: "34px", padding: "0 12px", borderRadius: "var(--radius-sm)", border: "none", cursor: "pointer", flexShrink: 0, whiteSpace: "nowrap",
+              fontSize: "var(--text-xs)", fontWeight: 600, fontFamily: "var(--font-body)", transition: "background 0.15s, color 0.15s",
+              background: insightTab === id ? "rgba(14,165,160,0.18)" : "transparent", color: insightTab === id ? "var(--brand-blue)" : "var(--text-muted)" }}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {insightTab === "trend" && (
+        <MonthlySpendChart
+          expenseActuals={expenseActuals}
+          cashFlowItems={cashFlowItems}
+          budgetHistory={budgetHistory}
+          isPrivate={isPrivate}
+        />
+      )}
+      {insightTab === "recurring" && (
+        <RecurringChargesCard charges={recurringCharges} isPrivate={isPrivate}
+          bucketLabel={(id) => (id ? expenseItems.find(i => i.id === id)?.label ?? null : null)} />
+      )}
+      {insightTab === "plan" && (
+        <div className="cfo-zone" style={{ background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-lg)", padding: "16px 18px", marginBottom: "10px" }}>
+          <p style={{ margin: "0 0 10px", fontSize: "var(--text-xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>Your monthly plan (not this month&apos;s actuals): where income is set to go, and the 50/30/20 balance.</p>
       {/* Sankey — where the money flows (income → categories + savings) */}
       {effectiveIncome > 0 && catData.length > 0 && (
         <CashFlowSankey
@@ -2679,56 +2635,12 @@ export default function CashFlowOS({
         isPrivate={isPrivate}
       />
         </div>
-      </details>
-
-      {/* Bill Calendar */}
-      <div className="cfo-zone" style={{
-        background: "var(--bg-surface)", border: "1px solid var(--border-subtle)",
-        borderRadius: "var(--radius-lg)", padding: "16px 20px", marginBottom: "10px",
-        animationDelay: "170ms",
-      }}>
-        <button
-          type="button"
-          onClick={() => setShowCal(v => !v)}
-          style={{ display: "flex", alignItems: "center", gap: "8px", background: "none", border: "none", cursor: "pointer", padding: 0, width: "100%" }}
-        >
-          <svg width="13" height="13" viewBox="0 0 20 20" fill="none">
-            <rect x="2" y="4" width="16" height="14" rx="2" stroke="var(--text-secondary)" strokeWidth="1.5"/>
-            <line x1="6" y1="2" x2="6" y2="6" stroke="var(--text-secondary)" strokeWidth="1.5" strokeLinecap="round"/>
-            <line x1="14" y1="2" x2="14" y2="6" stroke="var(--text-secondary)" strokeWidth="1.5" strokeLinecap="round"/>
-            <line x1="2" y1="9" x2="18" y2="9" stroke="var(--text-secondary)" strokeWidth="1.5"/>
-          </svg>
-          <span style={{ fontSize: "11px", fontWeight: 600, color: "var(--text-secondary)", fontFamily: "var(--font-body)", flex: 1, textAlign: "left" }}>Bill Calendar — {MONTH_NAMES[selMonth - 1]} {selYear}</span>
-          <svg width="12" height="12" viewBox="0 0 20 20" fill="currentColor" style={{ color: "var(--text-muted)", transform: showCal ? "rotate(180deg)" : "none", transition: "transform 0.2s" }}>
-            <path d="M5 7l5 5 5-5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" fill="none"/>
-          </svg>
-        </button>
-        {showCal && (
-          <div style={{ marginTop: "14px" }}>
-            <BillCalendar cashFlowItems={cashFlowItems} year={selYear} month={selMonth} />
-          </div>
-        )}
-      </div>
-
-      {guided && cfExpanded && (
-        <button type="button" onClick={() => setCfExpanded(false)}
-          style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", width: "100%", padding: "9px 0", borderRadius: "var(--radius-lg)", border: "1px dashed var(--border-subtle)", background: "transparent", color: "var(--text-tertiary)", fontSize: "11px", fontFamily: "var(--font-body)", cursor: "pointer" }}>
-          Show less
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 10l4-4 4 4" strokeLinecap="round" strokeLinejoin="round" /></svg>
-        </button>
       )}
-      </>)}
-
-      {/* Monthly spend history — always visible, like the net-worth chart */}
-      <RecurringChargesCard charges={recurringCharges} isPrivate={isPrivate}
-        bucketLabel={(id) => (id ? expenseItems.find(i => i.id === id)?.label ?? null : null)} />
-
-      <MonthlySpendChart
-        expenseActuals={expenseActuals}
-        cashFlowItems={cashFlowItems}
-        budgetHistory={budgetHistory}
-        isPrivate={isPrivate}
-      />
+      {insightTab === "calendar" && (
+        <div className="cfo-zone" style={{ background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-lg)", padding: "16px 20px", marginBottom: "10px" }}>
+            <BillCalendar cashFlowItems={cashFlowItems} year={selYear} month={selMonth} />
+        </div>
+      )}
 
       <CfSectionTitle title="Edit my plan" hint="Your expected income and budget. These repeat every month. Changing them never changes what you actually earned or spent." />
       <BudgetSuggestions suggestions={budgetSuggestions} isPrivate={isPrivate} />

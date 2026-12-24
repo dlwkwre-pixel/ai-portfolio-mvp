@@ -25,13 +25,13 @@ export default function SinkingFunds({ funds, isPrivate }: { funds: SinkingFund[
   const monthly = funds.reduce((s, f) => s + f.perMonth, 0);
 
   return (
-    <div className="cfo-zone" style={{ background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-lg)", padding: "14px 18px", marginBottom: "10px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "8px", flexWrap: "wrap" }}>
-        <span style={{ fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-primary)", fontFamily: "var(--font-body)" }}>Set aside for bills that aren&apos;t monthly</span>
+    <details open={funds.some((f) => f.dueThisMonth || (f.flexible?.overage ?? 0) > 0)} className="cfo-zone" style={{ background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-lg)", padding: "14px 18px", marginBottom: "10px" }}>
+      <summary style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "8px", flexWrap: "wrap", cursor: "pointer", listStyle: "none", minHeight: "28px" }}>
+        <span style={{ fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-primary)", fontFamily: "var(--font-body)" }}>Set aside for bills that aren&apos;t monthly ▾</span>
         <span style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>
           {"move "}<span style={{ fontFamily: "var(--font-mono)", color: "var(--text-primary)", fontWeight: 600 }}>{money(monthly)}</span>{" to savings each month"}
         </span>
-      </div>
+      </summary>
       <p style={{ margin: "4px 0 8px", fontSize: "var(--text-xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", lineHeight: 1.5 }}>
         Counted every month as &ldquo;set aside for bills&rdquo; (not spending, not free savings) and kept in savings, so when the bill comes it&apos;s paid from this money instead of landing on one month.
       </p>
@@ -62,6 +62,6 @@ export default function SinkingFunds({ funds, isPrivate }: { funds: SinkingFund[
       <p style={{ margin: "6px 0 0", fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", lineHeight: 1.5 }}>
         Costs that come and go without a schedule, like healthcare, can work the same way: in Edit my plan, set the line to a yearly amount and choose &ldquo;spread it out.&rdquo;
       </p>
-    </div>
+    </details>
   );
 }
