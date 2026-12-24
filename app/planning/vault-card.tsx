@@ -38,7 +38,7 @@ export default function VaultCard({ piles, netWorth, onSelect, isPrivate, title 
           <div style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontFamily: "var(--font-body)", marginTop: "2px" }}>
             {isPrivate ? "Everything you own and owe, in 3D." : <>
               <span style={{ fontFamily: "var(--font-mono)", color: "var(--text-primary)", fontWeight: 700 }}>{money(netWorth)}</span>
-              {summary ? ` · ${summary}` : ` · ${money(owned)} on the floor, ${money(owed)} in the red zone`}
+              {summary ? ` · ${summary}` : ` · ${money(owned)} owned, ${money(owed)} owed`}
             </>}
           </div>
         </div>
