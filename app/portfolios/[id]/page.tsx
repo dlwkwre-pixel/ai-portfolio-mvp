@@ -44,6 +44,7 @@ import EmailDigestSettings from "./email-digest-settings";
 import { getDigestPrefs } from "./email-digest-actions";
 import FinnInsightCard from "@/app/components/finn-insight-card";
 import { detectFinnInsights } from "@/lib/portfolio/insights";
+import PortfolioVault from "./portfolio-vault";
 
 
 type PortfolioPageProps = {
@@ -458,6 +459,11 @@ export default async function SinglePortfolioPage({ params, searchParams }: Port
                         </svg>
                         <span style={{ fontSize: "10px", color: "var(--text-muted)" }}>Prices update during US trading hours (Mon–Fri 9:30am–4pm ET). Values may be delayed outside market hours.</span>
                       </div>
+                      <PortfolioVault
+                        positions={valuation.valued_holdings.map((h) => ({ ticker: h.ticker, value: h.market_value ?? 0, plPct: h.unrealized_pl_pct }))}
+                        cash={valuation.cash_balance}
+                        total={valuation.total_portfolio_value}
+                      />
                       <HoldingsTable
                         portfolioId={portfolio.id}
                         holdings={valuation.valued_holdings.map((h) => ({
