@@ -31,9 +31,8 @@ const COLORS = { pallet: "#4a2a16", cash: "#cfe3c4", crate: "#5e1c16" };
 // Piles rise out of the floor one after another, and lift a little under the pointer.
 // Off for people who've asked their device for less motion.
 const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-function useRiseAndHover(delay: number, pulse: THREE.Color | null) {
+function useRiseAndHover(delay: number) {
   const group = useRef<THREE.Group>(null);
-  const glow = useRef<THREE.MeshStandardMaterial>(null);
   const [hovered, setHovered] = useState(false);
   const [still] = useState(prefersReducedMotion);
   const start = useRef<number | null>(null);
@@ -46,23 +45,114 @@ function useRiseAndHover(delay: number, pulse: THREE.Color | null) {
     g.scale.y = Math.max(0.001, 1 - Math.pow(1 - t, 3));
     const lift = hovered && !still ? 0.12 : 0;
     g.position.y += (lift - g.position.y) * 0.18;
-    // Moved today: a soft glow that breathes three times once the pile is up, then settles.
-    if (glow.current && pulse) {
-      const p = since - delay - 0.7;
-      const breath = still || p < 0 ? 0.12 : p < 3.6 ? 0.12 + 0.38 * Math.max(0, Math.sin((p / 1.2) * Math.PI)) : 0.12;
-      glow.current.emissive.copy(pulse);
-      glow.current.emissiveIntensity = hovered ? 0.5 : breath;
-    }
   });
   const hoverProps = {
     onPointerOver: () => { setHovered(true); document.body.style.cursor = "pointer"; },
     onPointerOut: () => { setHovered(false); document.body.style.cursor = ""; },
   };
-  return { group, glow, hovered, hoverProps };
+  return { group, hovered, still, hoverProps };
+}
+
+// Banknote bundle textures, painted once and shared by every pile.
+let billMaterials: THREE.MeshStandardMaterial[] | null = null;
+function paint(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = w; canvas.height = h;
+  draw(canvas.getContext("2d")!);
+  const t = new THREE.CanvasTexture(canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+const BAND = "#c9a24a";
+function getBillMaterials(): THREE.MeshStandardMaterial[] {
+  if (billMaterials) return billMaterials;
+  // The bill's face, seen from above: border, engraved lines, portrait oval, corner numerals,
+  // and the bank band across the middle.
+  const face = paint(512, 256, (c) => {
+    c.fillStyle = "#d9e2cc"; c.fillRect(0, 0, 512, 256);
+    c.strokeStyle = "#3f6b45"; c.lineWidth = 10; c.strokeRect(10, 10, 492, 236);
+    c.lineWidth = 2; c.strokeRect(24, 24, 464, 208);
+    c.strokeStyle = "rgba(63,107,69,0.25)"; c.lineWidth = 1;
+    for (let i = 0; i < 40; i++) { c.beginPath(); c.ellipse(256, 128, 60 + i * 6, 30 + i * 3, 0, 0, Math.PI * 2); c.stroke(); }
+    c.fillStyle = "#c3d1b2"; c.beginPath(); c.ellipse(150, 128, 52, 70, 0, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = "#3f6b45"; c.lineWidth = 3; c.stroke();
+    c.fillStyle = "#6f8f6a"; c.beginPath(); c.arc(150, 112, 22, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.ellipse(150, 168, 34, 22, 0, Math.PI, 0); c.fill();
+    c.fillStyle = "#3f6b45"; c.font = "bold 34px Georgia, serif";
+    c.fillText("100", 40, 64); c.fillText("100", 410, 220);
+    c.font = "bold 22px Georgia, serif"; c.fillText("FEDERAL RESERVE NOTE", 268, 70);
+    // bank band
+    c.fillStyle = BAND; c.fillRect(300, 0, 64, 256);
+    c.fillStyle = "rgba(0,0,0,0.18)"; c.fillRect(300, 0, 3, 256); c.fillRect(361, 0, 3, 256);
+    c.fillStyle = "#7a5a20"; c.font = "bold 16px Arial, sans-serif";
+    c.save(); c.translate(338, 128); c.rotate(-Math.PI / 2); c.textAlign = "center"; c.fillText("$10,000", 0, 6); c.restore();
+  });
+  // Long side: a stack of paper edges, with the band wrapping over it.
+  const longSide = paint(512, 64, (c) => {
+    c.fillStyle = "#e4ead8"; c.fillRect(0, 0, 512, 64);
+    for (let y = 0; y < 64; y += 3) { c.fillStyle = y % 6 === 0 ? "rgba(70,95,70,0.35)" : "rgba(70,95,70,0.15)"; c.fillRect(0, y, 512, 1); }
+    c.fillStyle = BAND; c.fillRect(300, 0, 64, 64);
+  });
+  // Short end: just paper edges (the band runs the other way).
+  const end = paint(256, 64, (c) => {
+    c.fillStyle = "#e4ead8"; c.fillRect(0, 0, 256, 64);
+    for (let y = 0; y < 64; y += 3) { c.fillStyle = y % 6 === 0 ? "rgba(70,95,70,0.35)" : "rgba(70,95,70,0.15)"; c.fillRect(0, y, 256, 1); }
+  });
+  const mat = (map: THREE.Texture) => new THREE.MeshStandardMaterial({ map, roughness: 0.75, emissive: new THREE.Color("#000000") });
+  // box faces: +x, -x, +y, -y, +z, -z
+  billMaterials = [mat(end), mat(end), mat(face), mat(face), mat(longSide), mat(longSide)];
+  return billMaterials;
+}
+
+// A shipping pallet's look in walnut: top slats over three runners.
+function Pallet({ position, size }: { position: [number, number, number]; size: [number, number] }) {
+  const [w, d] = size;
+  const slats = Math.max(2, Math.round(w / 0.2));
+  const slatW = (w - (slats - 1) * 0.03) / slats;
+  return (
+    <group position={position}>
+      {[-d / 2 + 0.06, 0, d / 2 - 0.06].map((z) => (
+        <mesh key={z} position={[0, 0.045, z]} castShadow receiveShadow>
+          <boxGeometry args={[w, 0.09, 0.1]} /><meshStandardMaterial color="#2c180c" roughness={0.9} />
+        </mesh>
+      ))}
+      {Array.from({ length: slats }, (_, i) => (
+        <mesh key={i} position={[-w / 2 + slatW / 2 + i * (slatW + 0.03), 0.12, 0]} castShadow receiveShadow>
+          <boxGeometry args={[slatW, 0.04, d]} /><meshStandardMaterial color={i % 2 ? COLORS.pallet : "#553220"} roughness={0.8} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+// Oxblood leather with gold rules on the spine, for the debt ledgers.
+let ledgerMaterials: THREE.MeshStandardMaterial[] | null = null;
+function getLedgerMaterials(): THREE.MeshStandardMaterial[] {
+  if (ledgerMaterials) return ledgerMaterials;
+  const leather = (spine: boolean) => paint(256, 256, (c) => {
+    c.fillStyle = "#5a1a14"; c.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 900; i++) { c.fillStyle = `rgba(0,0,0,${0.05 + (i % 7) * 0.012})`; c.fillRect((i * 97) % 256, (i * 57) % 256, 2, 2); }
+    c.strokeStyle = "#c9a24a"; c.lineWidth = 4; c.strokeRect(14, 14, 228, 228);
+    if (spine) {
+      c.lineWidth = 3;
+      for (const y of [50, 62, 194, 206]) { c.beginPath(); c.moveTo(14, y); c.lineTo(242, y); c.stroke(); }
+      c.fillStyle = "#c9a24a"; c.font = "bold 30px Georgia, serif"; c.textAlign = "center"; c.fillText("LEDGER", 128, 140);
+    }
+  });
+  const side = new THREE.MeshStandardMaterial({ map: leather(false), roughness: 0.55 });
+  const spine = new THREE.MeshStandardMaterial({ map: leather(true), roughness: 0.55 });
+  const pages = new THREE.MeshStandardMaterial({ map: paint(256, 64, (c) => {
+    c.fillStyle = "#e9dfc4"; c.fillRect(0, 0, 256, 64);
+    for (let y = 0; y < 64; y += 2) { c.fillStyle = "rgba(90,70,40,0.18)"; c.fillRect(0, y, 256, 1); }
+  }), roughness: 0.9 });
+  // +x, -x, +y, -y, +z (spine toward the room), -z
+  ledgerMaterials = [pages, pages, side, side, spine, side];
+  return ledgerMaterials;
 }
 
 const compact = (n: number) => n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `$${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : `$${Math.round(n)}`;
-const GAIN = new THREE.Color("#8fdca6"), LOSS = new THREE.Color("#e8a294"), BASE_CASH = new THREE.Color(COLORS.cash);
+const GAIN = new THREE.Color("#a8f0bb"), LOSS = new THREE.Color("#ffb0a2"), BASE_CASH = new THREE.Color("#ffffff");
 const UP = new THREE.Color("#4fd07f"), DOWN = new THREE.Color("#e0574c");
 
 // Cash tinted by gain (greener) or loss (redder); a 30% move is the full tint.
@@ -139,29 +229,49 @@ function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, label
   const ref = useRef<THREE.InstancedMesh>(null);
   const day = pile.dayChange ?? 0;
   const pulse = Math.abs(day) >= 1 ? (day > 0 ? UP : DOWN) : null;
-  const { group, glow, hovered, hoverProps } = useRiseAndHover(delay, pulse);
+  const { group, hovered, still, hoverProps } = useRiseAndHover(delay);
+  const born = useRef<number | null>(null);
+  // Moved today: the bills glow and breathe three times once the pile is up, then settle.
+  useFrame((state) => {
+    const mats = ref.current?.material;
+    if (!pulse || !Array.isArray(mats)) return;
+    if (born.current === null) born.current = state.clock.elapsedTime;
+    const p = state.clock.elapsedTime - born.current - delay - 0.7;
+    const breath = still || p < 0 ? 0 : p < 3.6 ? 0.45 * Math.max(0, Math.sin((p / 1.2) * Math.PI)) : 0;
+    for (const m of mats as THREE.MeshStandardMaterial[]) { m.emissive.copy(pulse); m.emissiveIntensity = hovered ? 0.35 : breath; }
+  });
   const spots = useMemo(() => bundlePositions(count), [count]);
   const color = useMemo(() => cashColor(pile.change, tint), [pile.change, tint]);
   const pallets = Math.max(1, Math.ceil(count / PER_PALLET));
   useLayoutEffect(() => {
-    const m = new THREE.Matrix4();
-    spots.forEach((p, i) => { m.makeTranslation(p.x, p.y, p.z); ref.current?.setMatrixAt(i, m); });
+    // Hand-stacked, not machine-perfect: each bundle a few degrees and millimeters off.
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
+    spots.forEach((p, i) => {
+      const j = Math.sin(i * 12.9898) * 43758.5453; const r = j - Math.floor(j);
+      q.setFromAxisAngle(up, (r - 0.5) * 0.09);
+      m.compose(new THREE.Vector3(p.x + (r - 0.5) * 0.02, p.y, p.z + (0.5 - r) * 0.015), q, one);
+      ref.current?.setMatrixAt(i, m);
+    });
     if (ref.current) ref.current.instanceMatrix.needsUpdate = true;
   }, [spots]);
+  // Each pile gets its own copy of the bill materials (so tint and glow stay per pile).
+  useLayoutEffect(() => {
+    if (!ref.current) return;
+    const mats = getBillMaterials().map((m) => { const c = m.clone(); c.color.copy(color); return c; });
+    ref.current.material = mats;
+    return () => mats.forEach((m) => m.dispose());
+  }, [color]);
   const top = 0.16 + Math.min(LAYERS, Math.ceil(Math.min(count, PER_PALLET) / PER_LAYER)) * (BUNDLE.h + 0.01);
   const spanX = (Math.min(pallets, 2) - 1) * (PALLET_SIZE + 0.15);
   return (
     <group position={position}>
       <group ref={group} onClick={(e) => { e.stopPropagation(); onSelect(pile); }} {...hoverProps}>
         {Array.from({ length: pallets }, (_, k) => (
-          <mesh key={k} position={[(k % 2) * (PALLET_SIZE + 0.15), 0.07, Math.floor(k / 2) * (PALLET_SIZE + 0.15)]} castShadow receiveShadow>
-            <boxGeometry args={count < PER_ROW ? [count * (BUNDLE.w + 0.02) + 0.16, 0.14, 0.4] : [PALLET_SIZE, 0.14, PALLET_SIZE]} />
-            <meshStandardMaterial color={COLORS.pallet} roughness={0.9} />
-          </mesh>
+          <Pallet key={k} position={[(k % 2) * (PALLET_SIZE + 0.15), 0, Math.floor(k / 2) * (PALLET_SIZE + 0.15)]}
+            size={count < PER_ROW ? [count * (BUNDLE.w + 0.02) + 0.16, 0.4] : [PALLET_SIZE, PALLET_SIZE]} />
         ))}
         <instancedMesh ref={ref} args={[undefined, undefined, Math.max(1, count)]} castShadow>
           <boxGeometry args={[BUNDLE.w, BUNDLE.h, BUNDLE.d]} />
-          <meshStandardMaterial ref={glow} color={color} roughness={0.65} emissive={color} emissiveIntensity={0.12} />
         </instancedMesh>
       </group>
       <Html position={[spanX / 2, top + 0.45 + labelLift, 0]} center zIndexRange={hovered ? [40, 30] : [20, 0]}>
@@ -174,16 +284,16 @@ function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, label
 function DebtCrates({ pile, count, position, onSelect, isPrivate, delay = 0, labelLift = 0 }: {
   pile: VaultPile; count: number; position: [number, number, number]; onSelect: (p: VaultPile) => void; isPrivate: boolean; delay?: number; labelLift?: number;
 }) {
-  const { group, hovered, hoverProps } = useRiseAndHover(delay, null);
+  const { group, hovered, hoverProps } = useRiseAndHover(delay);
+  const [leather] = useState(getLedgerMaterials);
   const crates = Array.from({ length: count }, (_, i) => [(i % 2) * 0.62, 0.29 + Math.floor(i / 4) * 0.58, Math.floor((i % 4) / 2) * 0.62] as [number, number, number]);
   const top = 0.29 + Math.floor((count - 1) / 4) * 0.58 + 0.3;
   return (
     <group position={position}>
       <group ref={group} onClick={(e) => { e.stopPropagation(); onSelect(pile); }} {...hoverProps}>
         {crates.map((p, i) => (
-          <mesh key={i} position={p} castShadow>
+          <mesh key={i} position={p} castShadow material={leather}>
             <boxGeometry args={[0.56, 0.44, 0.56]} />
-            <meshStandardMaterial color={COLORS.crate} roughness={0.5} />
           </mesh>
         ))}
       </group>
