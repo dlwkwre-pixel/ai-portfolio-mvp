@@ -105,20 +105,9 @@ export default function PaceGuide({ data, isPrivate }: { data: PaceData; isPriva
       )}
 
       {data.slowDown.length > 0 && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-          <span style={{ fontSize: "var(--text-2xs)", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--amber)", fontFamily: "var(--font-body)" }}>Slow down on</span>
-          {data.slowDown.map((c) => (
-            <div key={c.label} style={{ display: "flex", justifyContent: "space-between", gap: "8px", fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontFamily: "var(--font-body)" }}>
-              <span style={{ color: "var(--text-primary)" }}>{c.label}</span>
-              <span>
-                {c.budget <= 0
-                  ? `${money(c.actual)} spent, nothing planned`
-                  : c.actual >= c.budget
-                    ? `${money(c.actual)} of ${money(c.budget)}, already over`
-                    : `${money(c.actual)} of ${money(c.budget)}, on pace for ${money(c.projected)}`}
-              </span>
-            </div>
-          ))}
+        <div style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontFamily: "var(--font-body)", lineHeight: 1.5 }}>
+          <span style={{ fontWeight: 700, color: "var(--amber)" }}>Slow down on: </span>
+          {data.slowDown.map((c) => `${c.label} (${c.budget <= 0 ? `${money(c.actual)}, nothing planned` : `${money(c.actual)} of ${money(c.budget)}`})`).join(" · ")}
         </div>
       )}
     </div>

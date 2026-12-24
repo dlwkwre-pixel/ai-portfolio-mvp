@@ -489,112 +489,6 @@ function AiImportPanel({ existingItems, onAdd }: AiImportPanelProps) {
   );
 }
 
-// ── Actuals Refresh Panel (refresh from what's already logged) ─────────────
-
-type ActualsRefreshPanelProps = {
-  existingItems: CashFlowItem[];
-  expenseActuals: ExpenseActual[];
-  onAdd: (rows: BudgetGroupRow[]) => Promise<void>;
-};
-
-function ActualsRefreshPanel({ existingItems, expenseActuals, onAdd }: ActualsRefreshPanelProps) {
-  const router = useRouter();
-  const [preview, setPreview] = useState<BudgetGroupRow[] | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [addedCount, setAddedCount] = useState<number | null>(null);
-  const [emptyNote, setEmptyNote] = useState(false);
-
-  function open() {
-    const rows = groupForBudgetFromActuals(expenseActuals, existingItems);
-    if (rows.length === 0) { setEmptyNote(true); return; }
-    setEmptyNote(false);
-    setAddedCount(null);
-    setPreview(rows);
-  }
-
-  function updateRow(idx: number, patch: Partial<BudgetGroupRow>) {
-    setPreview((prev) => prev ? prev.map((r, i) => i === idx ? { ...r, ...patch } : r) : prev);
-  }
-
-  async function handleApply() {
-    if (!preview) return;
-    const selected = preview.filter((r) => r.selected);
-    if (selected.length === 0) return;
-    setAdding(true);
-    try {
-      await onAdd(selected);
-      setAddedCount(selected.length);
-      setPreview(null);
-      router.refresh();
-    } finally {
-      setAdding(false);
-    }
-  }
-
-  if (preview === null) {
-    return (
-      <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-        <button
-          type="button"
-          onClick={open}
-          style={{
-            display: "flex", alignItems: "center", gap: "6px",
-            padding: "7px 14px", borderRadius: "var(--radius-md)",
-            border: "1px dashed var(--border-subtle)", background: "transparent",
-            color: "var(--text-tertiary)", fontFamily: "var(--font-body)",
-            fontSize: "12px", cursor: "pointer", width: "100%", justifyContent: "center",
-            transition: "border-color 0.15s, color 0.15s",
-          }}
-          onMouseEnter={(e) => { const b = e.currentTarget; b.style.color = "var(--text-secondary)"; b.style.borderColor = "var(--text-tertiary)"; }}
-          onMouseLeave={(e) => { const b = e.currentTarget; b.style.color = "var(--text-tertiary)"; b.style.borderColor = "var(--border-subtle)"; }}
-        >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-            <path d="M2 8a6 6 0 0110.5-4M14 8a6 6 0 01-10.5 4M12 2v3h-3M4 14v-3h3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/>
-          </svg>
-          Recalculate budget from what I&apos;ve logged
-        </button>
-        <p style={{ fontSize: "10.5px", color: "var(--text-muted)", fontFamily: "var(--font-body)", margin: 0, textAlign: "center" }}>
-          No new statement needed — averages actuals you&apos;ve already logged into updated targets.
-        </p>
-        {emptyNote && (
-          <p style={{ fontSize: "11px", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", margin: 0, textAlign: "center" }}>
-            No logged actuals yet. Import some transactions first, or build from a pasted statement instead.
-          </p>
-        )}
-        {addedCount !== null && (
-          <p style={{ fontSize: "11px", color: "var(--green)", fontFamily: "var(--font-body)", margin: 0, textAlign: "center", fontWeight: 600 }}>
-            ✓ {addedCount} budget item{addedCount !== 1 ? "s" : ""} updated
-          </p>
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <div style={{ background: "var(--card-bg)", border: "1px solid var(--card-border)", borderRadius: "var(--radius-lg)", padding: "16px 20px", display: "flex", flexDirection: "column", gap: "14px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-        <div>
-          <span style={{ fontSize: "13px", fontWeight: 600, color: "var(--text-primary)", fontFamily: "var(--font-body)" }}>Refresh Budget from Logged Actuals</span>
-          <p style={{ fontSize: "11px", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", margin: "2px 0 0" }}>
-            Averaged from the actuals you&apos;ve already imported or logged. This only updates items you already have — it can&apos;t discover categories you haven&apos;t budgeted for yet.
-          </p>
-        </div>
-        <button type="button" onClick={() => setPreview(null)}
-          style={{ background: "none", border: "none", color: "var(--text-tertiary)", cursor: "pointer", padding: "2px", fontSize: "18px", lineHeight: 1, flexShrink: 0 }}>
-          ×
-        </button>
-      </div>
-      <BudgetReviewTable
-        rows={preview}
-        onUpdateRow={updateRow}
-        onSubmit={handleApply}
-        submitting={adding}
-        submitLabel={(n) => `Update ${n} Budget Item${n !== 1 ? "s" : ""}`}
-      />
-    </div>
-  );
-}
-
 // Categories whose budget lines are bills: the same amount each month, paid once.
 const FIXED_BILL_CATEGORIES = new Set(["Housing", "Utilities", "Insurance", "Subscriptions", "Childcare"]);
 
@@ -1190,6 +1084,7 @@ export default function CashFlowOS({
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [syncMsg, setSyncMsg] = useState<Record<string, string>>({});
   const [pending, startTransition] = useTransition();
+  const [editingIncome, setEditingIncome] = useState(false);
   const [viewMode, setViewModeState] = useState<"monthly" | "annual" | "ytd" | "average">("monthly");
   // Money in, Budget vs. Actual and "where it went" each have their own month / year-to-date
   // switch; the top switch sets all three.
@@ -1219,7 +1114,6 @@ export default function CashFlowOS({
   const ph = (v: string) => isPrivate ? "••••" : v;
   const expenseItems = cashFlowItems.filter(i => i.type === "expense");
   const incomeItems  = cashFlowItems.filter(i => i.type === "income");
-  const yearOptions  = [now.getFullYear(), now.getFullYear() - 1];
 
   function getActual(itemId: string) {
     return expenseActuals.find(
@@ -2004,6 +1898,17 @@ export default function CashFlowOS({
           <button type="button" onClick={() => shiftMonth(1)} aria-label="Next month"
             style={{ minWidth: "36px", minHeight: "36px", border: "none", background: "transparent", color: "var(--text-secondary)", cursor: "pointer", fontSize: "16px", borderRadius: "var(--radius-sm)" }}>›</button>
         </div>
+        <div role="group" aria-label="View" style={{ display: "flex", background: "var(--surface-005)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-md)", padding: "2px", gap: "2px" }}>
+          {([["monthly", "Month"], ["ytd", "YTD"], ["annual", "Year"], ["average", "Avg"]] as const).map(([m, label]) => (
+            <button key={m} type="button" aria-pressed={viewMode === m} onClick={() => setViewMode(m)} style={{
+              minHeight: "30px", padding: "0 10px", borderRadius: "var(--radius-sm)", border: "none", cursor: "pointer",
+              fontSize: "var(--text-2xs)", fontWeight: 700, fontFamily: "var(--font-body)",
+              background: viewMode === m ? "rgba(14,165,160,0.18)" : "transparent",
+              color: viewMode === m ? "var(--brand-blue)" : "var(--text-muted)",
+              transition: "background 0.15s, color 0.15s",
+            }}>{label}</button>
+          ))}
+        </div>
         <div style={{ display: "flex", gap: "14px", marginLeft: "auto", flexWrap: "wrap", fontSize: "var(--text-xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>
           <span>{showReceived ? "In so far " : "In "}<span style={{ fontFamily: "var(--font-mono)", color: "var(--green)", fontWeight: 600 }}>{ph(fmt(showReceived ? selReceived : selIncome.total))}</span>{showReceived ? <span>{` (+${ph(fmt(selIncome.upcomingRegular))} due)`}</span> : null}</span>
           <span>Out <span style={{ fontFamily: "var(--font-mono)", color: "var(--text-primary)", fontWeight: 600 }}>{ph(fmt(selBlend.blendedTotal))}</span></span>
@@ -2026,36 +1931,6 @@ export default function CashFlowOS({
         borderRadius: "var(--radius-lg)", padding: "18px 20px 16px", marginBottom: "10px",
         animationDelay: "0ms",
       }}>
-        {/* Period picker lives right next to the view-mode toggle, not scrolled away
-            near "Log from Statement" — it drives what "Monthly" means here, and having
-            it far away made it easy to miss you were looking at the wrong month. */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", marginBottom: "12px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-            <select value={selMonth} onChange={e => setSelMonth(Number(e.target.value))}
-              style={{ padding: "4px 8px", borderRadius: "7px", background: "var(--bg-elevated)", border: "1px solid var(--border-subtle)", color: "var(--text-primary)", fontSize: "11px", fontFamily: "var(--font-body)" }}>
-              {MONTH_NAMES.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
-            </select>
-            <select value={selYear} onChange={e => setSelYear(Number(e.target.value))}
-              style={{ padding: "4px 8px", borderRadius: "7px", background: "var(--bg-elevated)", border: "1px solid var(--border-subtle)", color: "var(--text-primary)", fontSize: "11px", fontFamily: "var(--font-body)" }}>
-              {yearOptions.map(y => <option key={y} value={y}>{y}</option>)}
-            </select>
-          </div>
-          <div style={{ display: "flex", background: "var(--surface-005)", borderRadius: "6px", padding: "2px", gap: "2px" }}>
-            {(["monthly", "annual", "ytd", "average"] as const).map(m => (
-              <button key={m} type="button" onClick={() => setViewMode(m)} style={{
-                padding: "3px 10px", borderRadius: "4px", border: "none", cursor: "pointer",
-                fontSize: "10px", fontWeight: 700, letterSpacing: "0.06em", textTransform: "capitalize",
-                fontFamily: "var(--font-body)",
-                background: viewMode === m ? "rgba(255,255,255,0.1)" : "transparent",
-                color: viewMode === m ? "var(--text-primary)" : "var(--text-muted)",
-                transition: "all 0.15s",
-              }}>{m}</button>
-            ))}
-          </div>
-        </div>
-        <p style={{ fontSize: "10.5px", color: "var(--text-muted)", fontFamily: "var(--font-body)", margin: "0 0 12px" }}>
-          Showing {MONTH_NAMES[selMonth - 1]} {selYear} · {viewMode[0].toUpperCase() + viewMode.slice(1)}. Everything below follows this month: what came in, what went out, and what&apos;s left. Money in and &ldquo;where it went&rdquo; can also show the year so far. Your plan (at the bottom) repeats every month.
-        </p>
         {viewMode === "average" && !avgMonthly ? (
           <p style={{ fontSize: "12px", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", margin: 0, textAlign: "center", padding: "8px 0" }}>
             Record transactions for at least one completed month to see an average.
@@ -2188,6 +2063,7 @@ export default function CashFlowOS({
                 // apart) get a one-line "this is one paycheck" header above the deposits.
                 const sorted = selIncomeTxns.slice().sort((a, b) => a.txn_date.localeCompare(b.txn_date));
                 const splitHeader = new Map<string, { total: number; parts: number[] }>();
+                const followers = new Set<string>(); // later deposits of a split paycheck
                 let start: CashFlowTransaction | null = null;
                 for (let k = 0; k < sorted.length; k++) {
                   const t = sorted[k], prev = sorted[k - 1];
@@ -2197,12 +2073,31 @@ export default function CashFlowOS({
                   const h = splitHeader.get(start.id) ?? { total: start.amount, parts: [start.amount] };
                   h.total += t.amount; h.parts.push(t.amount);
                   splitHeader.set(start.id, h);
+                  followers.add(t.id);
                 }
                 return sorted.map(t => {
                 const src = t.cash_flow_item_id ? incomeItems.find(i => i.id === t.cash_flow_item_id) : null;
                 const split = splitHeader.get(t.id);
                 // A paycheck saved as "extra" is counted ON TOP of expected pay — offer the fix.
                 const looksLikePay = !src ? likelyPaycheckSource(t.amount, t.merchant, incomeItems) : null;
+                // Compact view: one line per paycheck (split deposits folded in); the
+                // dropdowns and Delete live behind "Edit deposits".
+                if (!editingIncome && !looksLikePay) {
+                  if (followers.has(t.id)) return null;
+                  const amount = split ? split.total : t.amount;
+                  return (
+                    <div key={t.id} style={{ display: "flex", justifyContent: "space-between", gap: "10px", padding: "6px 0", borderTop: "1px solid var(--border-subtle)", fontSize: "12px", fontFamily: "var(--font-body)" }}>
+                      <span style={{ color: "var(--text-secondary)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        <span style={{ fontFamily: "var(--font-mono)", color: "var(--text-tertiary)", marginRight: "8px" }}>{MONTH_NAMES[t.period_month - 1].slice(0, 3)} {Number(t.txn_date.slice(8, 10))}</span>
+                        {src ? `${src.label} paycheck` : t.merchant}
+                        <span style={{ color: "var(--text-tertiary)" }}>
+                          {split ? ` · split ${split.parts.map((a) => ph(fmt(a))).join(" + ")}` : src ? "" : " · one-time"}
+                        </span>
+                      </span>
+                      <span style={{ fontFamily: "var(--font-mono)", color: "var(--green)", flexShrink: 0 }}>+{ph(fmt(amount))}</span>
+                    </div>
+                  );
+                }
                 return (
                   <div key={t.id} style={{ display: "flex", flexDirection: "column", gap: "4px", padding: "3px 0" }}>
                   {split && src && (
@@ -2251,7 +2146,13 @@ export default function CashFlowOS({
               })()}
             </div>
           )}
-          <div style={{ marginBottom: "12px" }}>
+          <div style={{ marginBottom: "12px", display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-start" }}>
+            {selIncomeTxns.length > 0 && !addingIncome && (
+              <button type="button" onClick={() => setEditingIncome((v) => !v)}
+                style={{ background: "none", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-sm)", color: "var(--text-secondary)", fontSize: "11px", fontFamily: "var(--font-body)", padding: "6px 12px", minHeight: "32px", cursor: "pointer" }}>
+                {editingIncome ? "Done editing" : "Edit deposits"}
+              </button>
+            )}
             {addingIncome ? (
               <AddTransactionForm selYear={selYear} selMonth={selMonth} expenseItems={expenseItems} incomeItems={incomeItems}
                 initialKind="income" lockKind onDone={() => setAddingIncome(false)} />
@@ -2318,9 +2219,6 @@ export default function CashFlowOS({
           expenseItems={expenseItems} incomeItems={incomeItems} isPrivate={isPrivate} />
 
       </div>
-
-      {/* Pace check — current month: fixed bills vs flexible spending, with what to slow down */}
-      {paceData && <PaceGuide data={paceData} isPrivate={isPrivate} />}
 
       {/* Zone 2 — Donut + Category Bars */}
       {catData.length > 0 && (
@@ -2508,7 +2406,8 @@ export default function CashFlowOS({
         </div>
       )}
 
-      <BudgetSuggestions suggestions={budgetSuggestions} isPrivate={isPrivate} />
+      {/* Pace check — current month: fixed bills vs flexible spending, with what to slow down */}
+      {paceData && <PaceGuide data={paceData} isPrivate={isPrivate} />}
 
       <CfSectionTitle step="3" title="Left over" hint="Income minus spending, and where it should go." />
       <SinkingFunds funds={sinkingFunds} isPrivate={isPrivate} />
@@ -2832,6 +2731,7 @@ export default function CashFlowOS({
       />
 
       <CfSectionTitle title="Edit my plan" hint="Your expected income and budget. These repeat every month. Changing them never changes what you actually earned or spent." />
+      <BudgetSuggestions suggestions={budgetSuggestions} isPrivate={isPrivate} />
       <div className="cfo-zone" style={{ background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-lg)", padding: "18px 20px", marginBottom: "10px" }}>
           <div style={{ fontSize: "10px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.07em", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", margin: "4px 0 6px" }}>
             Income sources
@@ -3015,7 +2915,6 @@ export default function CashFlowOS({
       {/* Build/Refresh Budget — between Zone 2 and Zone 3 */}
       <div className="cfo-zone" style={{ animationDelay: "155ms", display: "flex", flexDirection: "column", gap: "8px" }}>
         <AiImportPanel existingItems={expenseItems} onAdd={applyBudgetRows} />
-        <ActualsRefreshPanel existingItems={expenseItems} expenseActuals={expenseActuals} onAdd={applyBudgetRows} />
       </div>
 
     </div>
