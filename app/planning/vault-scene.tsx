@@ -68,7 +68,7 @@ function CashPile({ pile, count, position, onSelect, isPrivate }: {
       onPointerOver={() => { document.body.style.cursor = "pointer"; }} onPointerOut={() => { document.body.style.cursor = ""; }}>
       {Array.from({ length: pallets }, (_, k) => (
         <mesh key={k} position={[(k % 2) * (PALLET_SIZE + 0.15), 0.07, Math.floor(k / 2) * (PALLET_SIZE + 0.15)]} castShadow receiveShadow>
-          <boxGeometry args={[PALLET_SIZE, 0.14, PALLET_SIZE]} />
+          <boxGeometry args={count < PER_ROW ? [0.55, 0.14, 0.45] : [PALLET_SIZE, 0.14, PALLET_SIZE]} />
           <meshStandardMaterial color={COLORS.pallet} roughness={0.9} />
         </mesh>
       ))}
@@ -76,9 +76,9 @@ function CashPile({ pile, count, position, onSelect, isPrivate }: {
         <boxGeometry args={[BUNDLE.w, BUNDLE.h, BUNDLE.d]} />
         <meshStandardMaterial color={COLORS.cash} roughness={0.7} />
       </instancedMesh>
-      <Html position={[spanX / 2, top + 0.55, 0]} center distanceFactor={9} zIndexRange={[20, 0]}>
+      <Html position={[spanX / 2, top + 0.45, 0]} center zIndexRange={[20, 0]}>
         <button type="button" onClick={() => onSelect(pile)}
-          style={{ whiteSpace: "nowrap", padding: "4px 8px", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.18)", background: "rgba(12,18,16,0.82)", color: "#fff", fontFamily: "var(--font-mono)", fontSize: "12px", cursor: "pointer" }}>
+          style={{ whiteSpace: "nowrap", padding: "4px 8px", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.18)", background: "rgba(12,18,16,0.82)", color: "#fff", fontFamily: "var(--font-mono)", fontSize: "11px", cursor: "pointer" }}>
           <span style={{ color: "var(--green)", marginRight: "5px" }}>●</span>
           {pile.label} {isPrivate ? "••••" : compact(pile.value)}
           {pile.change != null && !isPrivate && (
@@ -103,9 +103,9 @@ function DebtCrates({ pile, count, position, onSelect, isPrivate }: {
           <meshStandardMaterial color={COLORS.crate} roughness={0.85} />
         </mesh>
       ))}
-      <Html position={[0.3, top + 0.5, 0.3]} center distanceFactor={9} zIndexRange={[20, 0]}>
+      <Html position={[0.3, top + 0.45, 0.3]} center zIndexRange={[20, 0]}>
         <button type="button" onClick={() => onSelect(pile)}
-          style={{ whiteSpace: "nowrap", padding: "4px 8px", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.18)", background: "rgba(12,18,16,0.82)", color: "#fff", fontFamily: "var(--font-mono)", fontSize: "12px", cursor: "pointer" }}>
+          style={{ whiteSpace: "nowrap", padding: "4px 8px", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.18)", background: "rgba(12,18,16,0.82)", color: "#fff", fontFamily: "var(--font-mono)", fontSize: "11px", cursor: "pointer" }}>
           <span style={{ color: "var(--red)", marginRight: "5px" }}>●</span>
           {pile.label} {isPrivate ? "••••" : `−${compact(pile.value)}`}
         </button>

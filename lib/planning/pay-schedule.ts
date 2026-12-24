@@ -37,8 +37,12 @@ const DAY = 86_400_000;
 export function detectPayFrequency(txns: CashFlowTransaction[], sourceId: string, today: Date): DetectedSchedule | null {
   const since = new Date(today.getTime() - 120 * DAY).toISOString().slice(0, 10);
   // Split direct deposits (same paycheck, two accounts) are one paycheck.
-  const checks = payEvents(txns
+  const allChecks = payEvents(txns
     .filter((t) => t.direction === "in" && t.cash_flow_item_id === sourceId && t.txn_date >= since && t.amount > 0));
+  // A bonus (or any deposit far above a normal check) lands off-cycle; counting it as a
+  // paycheck made twice-a-month pay look like every-2-weeks.
+  const typical = allChecks.map((c) => c.amount).sort((a, b) => a - b)[Math.floor(allChecks.length / 2)] ?? 0;
+  const checks = allChecks.filter((c) => c.amount <= typical * 1.5);
   if (checks.length < 2) return null;
   const gaps: number[] = [];
   for (let i = 1; i < checks.length; i++) gaps.push(Math.round((Date.parse(checks[i].date) - Date.parse(checks[i - 1].date)) / DAY));
