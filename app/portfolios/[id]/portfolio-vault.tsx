@@ -8,13 +8,13 @@ import { usePortfolioPrivacy } from "./portfolio-privacy-context";
 // labeled with its gain or loss, plus a pile for uninvested cash.
 
 export default function PortfolioVault({ positions, cash, total }: {
-  positions: { ticker: string; value: number; plPct: number | null }[];
+  positions: { ticker: string; value: number; plPct: number | null; dayChange: number | null }[];
   cash: number;
   total: number;
 }) {
   const { isPrivate } = usePortfolioPrivacy();
   const piles: VaultPile[] = [
-    ...positions.filter((p) => p.value > 0).map((p) => ({ id: p.ticker, label: p.ticker, value: p.value, change: p.plPct })),
+    ...positions.filter((p) => p.value > 0).map((p) => ({ id: p.ticker, label: p.ticker, value: p.value, change: p.plPct, dayChange: p.dayChange })),
     ...(cash >= 1 ? [{ id: "cash", label: "Cash", value: cash }] : []),
   ];
   if (piles.length === 0) return null;
@@ -25,8 +25,9 @@ export default function PortfolioVault({ positions, cash, total }: {
       piles={piles}
       netWorth={total}
       isPrivate={isPrivate}
+      tintByChange
       summary={`${positions.length} position${positions.length === 1 ? "" : "s"}; biggest is ${biggest.label} at ${total > 0 ? Math.round((biggest.value / total) * 100) : 0}%`}
-      hint="Drag to turn, pinch or scroll to zoom. Each stack is sized to the position's value; the % is its gain or loss since you bought it."
+      hint="Drag to turn, pinch or scroll to zoom. Each stack is sized to the position's value and tinted by its gain (greener) or loss (redder) since you bought it; stacks that moved today glow."
     />
   );
 }

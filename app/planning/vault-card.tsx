@@ -17,7 +17,7 @@ const VaultScene = dynamic(() => import("./vault-scene"), {
 
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
 
-export default function VaultCard({ piles, netWorth, onSelect, isPrivate, title = "Net worth vault", summary, hint }: {
+export default function VaultCard({ piles, netWorth, onSelect, isPrivate, title = "Net worth vault", summary, hint, tintByChange = false }: {
   piles: VaultPile[];
   netWorth: number;
   onSelect?: (p: VaultPile) => void;
@@ -25,6 +25,7 @@ export default function VaultCard({ piles, netWorth, onSelect, isPrivate, title 
   title?: string;
   summary?: string;   // replaces the "on the floor / in the red zone" line
   hint?: string;      // replaces the how-to line under the scene
+  tintByChange?: boolean; // color stacks by gain/loss (positions)
 }) {
   const owned = piles.filter((p) => !p.owed).reduce((s, p) => s + p.value, 0);
   const owed = piles.filter((p) => p.owed).reduce((s, p) => s + p.value, 0);
@@ -44,7 +45,7 @@ export default function VaultCard({ piles, netWorth, onSelect, isPrivate, title 
       </div>
       <>
           <div style={{ height: "min(440px, 62vh)", background: "var(--dark-panel)", touchAction: "none" }}>
-            <VaultScene piles={piles} onSelect={onSelect ?? (() => {})} isPrivate={isPrivate} />
+            <VaultScene piles={piles} onSelect={onSelect ?? (() => {})} isPrivate={isPrivate} tintByChange={tintByChange} />
           </div>
           <p style={{ margin: 0, padding: "8px 18px 12px", fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>
             {hint ?? "Drag to turn, pinch or scroll to zoom. Each stack of cash is sized to the account; tap one to see it over time."}

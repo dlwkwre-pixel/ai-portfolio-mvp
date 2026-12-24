@@ -460,7 +460,7 @@ export default async function SinglePortfolioPage({ params, searchParams }: Port
                         <span style={{ fontSize: "10px", color: "var(--text-muted)" }}>Prices update during US trading hours (Mon–Fri 9:30am–4pm ET). Values may be delayed outside market hours.</span>
                       </div>
                       <PortfolioVault
-                        positions={valuation.valued_holdings.map((h) => ({ ticker: h.ticker, value: h.market_value ?? 0, plPct: h.unrealized_pl_pct }))}
+                        positions={valuation.valued_holdings.map((h) => ({ ticker: h.ticker, value: h.market_value ?? 0, plPct: h.unrealized_pl_pct, dayChange: h.day_change != null ? h.day_change * h.shares_number : null }))}
                         cash={valuation.cash_balance}
                         total={valuation.total_portfolio_value}
                       />
