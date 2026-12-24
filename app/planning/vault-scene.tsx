@@ -4,9 +4,10 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { ContactShadows, Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
+import OfficeRoom from "./vault-office";
 
-// A 3D warehouse where each pile is something you own (cash bundles on pallets, scaled to
-// its value) or owe (red crates in a hazard zone). Generic: the net worth vault passes
+// A gentleman's office where each pile is something you own (cash bundles on walnut trays,
+// scaled to its value) or owe (oxblood leather ledger boxes by the back wall). Generic: the net worth vault passes
 // balance sheet items; a portfolio vault can pass positions. Loaded on demand (three.js is
 // heavy), see vault-card.tsx.
 //
@@ -25,10 +26,7 @@ export type VaultPile = {
 const BUNDLE = { w: 0.34, h: 0.12, d: 0.17 };
 const PER_ROW = 3, PER_LAYER = 9, LAYERS = 4, PER_PALLET = PER_LAYER * LAYERS;
 const PALLET_SIZE = 1.15;
-const COLORS = {
-  floor: "#1f2523", wall: "#2b3230", pallet: "#8a6a43", cash: "#cfe3c4", band: "#5e8f4e",
-  crate: "#a8443c", hazardYellow: "#e0b62c", hazardDark: "#1d1d1d", lamp: "#fff3d6",
-};
+const COLORS = { pallet: "#4a2a16", cash: "#cfe3c4", crate: "#5e1c16" };
 
 // Piles rise out of the floor one after another, and lift a little under the pointer.
 // Off for people who've asked their device for less motion.
@@ -81,6 +79,11 @@ function bundlePositions(count: number): THREE.Vector3[] {
     const inPallet = i % PER_PALLET;
     const layer = Math.floor(inPallet / PER_LAYER);
     const slot = inPallet % PER_LAYER;
+    // One or two bundles sit centered on their small pallet (not in a full pallet's corner).
+    if (count < PER_ROW) {
+      out.push(new THREE.Vector3((i - (count - 1) / 2) * (BUNDLE.w + 0.02), 0.16 + BUNDLE.h / 2, 0));
+      continue;
+    }
     const px = (pallet % 2) * (PALLET_SIZE + 0.15);
     const pz = Math.floor(pallet / 2) * (PALLET_SIZE + 0.15);
     out.push(new THREE.Vector3(
@@ -90,6 +93,14 @@ function bundlePositions(count: number): THREE.Vector3[] {
     ));
   }
   return out;
+}
+
+// Bank names arrive in caps and some names run long; keep labels short so they overlap less.
+function shortLabel(label: string): string {
+  const cased = label === label.toUpperCase() && /[A-Z]{4,}/.test(label)
+    ? label.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())
+    : label;
+  return cased.length > 22 ? `${cased.slice(0, 20).trimEnd()}…` : cased;
 }
 
 const labelStyle = (active: boolean): React.CSSProperties => ({
@@ -107,7 +118,7 @@ function PileLabel({ pile, owed, full, active, isPrivate, onSelect }: {
   return (
     <button type="button" onClick={() => onSelect(pile)} style={labelStyle(active)}>
       <span style={{ color: owed ? "var(--red)" : "var(--green)", marginRight: "5px" }}>●</span>
-      {pile.label}
+      {shortLabel(pile.label)}
       {showAll && <> {isPrivate ? "••••" : owed ? `−${compact(pile.value)}` : compact(pile.value)}</>}
       {showAll && pile.change != null && !isPrivate && (
         <span style={{ marginLeft: "5px", color: pile.change >= 0 ? "var(--green)" : "var(--red)" }}>{`${pile.change >= 0 ? "+" : ""}${pile.change.toFixed(1)}%`}</span>
@@ -144,7 +155,7 @@ function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, label
       <group ref={group} onClick={(e) => { e.stopPropagation(); onSelect(pile); }} {...hoverProps}>
         {Array.from({ length: pallets }, (_, k) => (
           <mesh key={k} position={[(k % 2) * (PALLET_SIZE + 0.15), 0.07, Math.floor(k / 2) * (PALLET_SIZE + 0.15)]} castShadow receiveShadow>
-            <boxGeometry args={count < PER_ROW ? [0.55, 0.14, 0.45] : [PALLET_SIZE, 0.14, PALLET_SIZE]} />
+            <boxGeometry args={count < PER_ROW ? [count * (BUNDLE.w + 0.02) + 0.16, 0.14, 0.4] : [PALLET_SIZE, 0.14, PALLET_SIZE]} />
             <meshStandardMaterial color={COLORS.pallet} roughness={0.9} />
           </mesh>
         ))}
@@ -171,28 +182,14 @@ function DebtCrates({ pile, count, position, onSelect, isPrivate, delay = 0, lab
       <group ref={group} onClick={(e) => { e.stopPropagation(); onSelect(pile); }} {...hoverProps}>
         {crates.map((p, i) => (
           <mesh key={i} position={p} castShadow>
-            <boxGeometry args={[0.56, 0.56, 0.56]} />
-            <meshStandardMaterial color={COLORS.crate} roughness={0.85} />
+            <boxGeometry args={[0.56, 0.44, 0.56]} />
+            <meshStandardMaterial color={COLORS.crate} roughness={0.5} />
           </mesh>
         ))}
       </group>
       <Html position={[0.3, top + 0.45 + labelLift, 0.3]} center zIndexRange={hovered ? [40, 30] : [20, 0]}>
         <PileLabel pile={pile} owed full active={hovered} isPrivate={isPrivate} onSelect={onSelect} />
       </Html>
-    </group>
-  );
-}
-
-function HazardZone({ width, depth, position }: { width: number; depth: number; position: [number, number, number] }) {
-  const stripes = Math.max(4, Math.round(width / 0.5));
-  return (
-    <group position={position}>
-      {Array.from({ length: stripes }, (_, i) => (
-        <mesh key={i} position={[-width / 2 + (i + 0.5) * (width / stripes), 0.012, -depth / 2 - 0.15]} rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[width / stripes, 0.3]} />
-          <meshStandardMaterial color={i % 2 ? COLORS.hazardDark : COLORS.hazardYellow} />
-        </mesh>
-      ))}
     </group>
   );
 }
@@ -208,32 +205,22 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
   const assetSpots = assets.map((_, i) => [(i % cols) * cell - ((cols - 1) * cell) / 2, 0, Math.floor(i / cols) * cell] as [number, number, number]);
   const rows = Math.max(1, Math.ceil(assets.length / cols));
   const debtZ = -2.6;
-  const floor = Math.max(cols * cell + 4, 12);
+  // The office: back wall behind the ledgers, left wall with the fireplace; the front and
+  // right stay open toward the camera.
+  const roomW = Math.max(cols * cell + 8, 16);
+  const zBack = debtZ - 2.2;
+  const zFront = Math.max(rows * cell + 4, 8);
 
   return (
-    <Canvas shadows camera={{ position: [7, 8, 11], fov: 42 }} dpr={[1, 1.75]} onPointerMissed={() => { document.body.style.cursor = ""; }}>
-      <color attach="background" args={["#141917"]} />
-      <fog attach="fog" args={["#141917", 18, 38]} />
-      <ambientLight intensity={0.35} />
-      <hemisphereLight args={["#e8f2ea", "#20261f", 0.55]} />
-      <directionalLight position={[6, 12, 8]} intensity={1.1} castShadow shadow-mapSize={[1024, 1024]} />
-      {[-4, 0, 4].map((x) => (
-        <group key={x}>
-          <pointLight position={[x, 5.5, 2]} intensity={14} distance={12} color={COLORS.lamp} />
-          <mesh position={[x, 5.6, 2]}><coneGeometry args={[0.45, 0.35, 16, 1, true]} /><meshStandardMaterial color="#3a3f3d" side={THREE.DoubleSide} /></mesh>
-          <mesh position={[x, 5.43, 2]} rotation={[-Math.PI / 2, 0, 0]}><circleGeometry args={[0.36, 24]} /><meshBasicMaterial color={COLORS.lamp} /></mesh>
-        </group>
-      ))}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, rows * cell / 2 - 1]} receiveShadow>
-        <planeGeometry args={[floor, floor]} />
-        <meshStandardMaterial color={COLORS.floor} roughness={0.95} />
-      </mesh>
-      <ContactShadows position={[0, 0.011, rows * cell / 2 - 1]} scale={floor} far={3} blur={2.4} opacity={0.55} resolution={512} color="#000000" />
-      <mesh position={[0, 3, debtZ - 2.4]}>
-        <boxGeometry args={[floor, 6, 0.2]} />
-        <meshStandardMaterial color={COLORS.wall} roughness={0.9} />
-      </mesh>
-      {debts.length > 0 && <HazardZone width={Math.max(3, debts.length * 1.8)} depth={1.6} position={[0, 0, debtZ + 1.1]} />}
+    <Canvas shadows camera={{ position: [7, 7, 11], fov: 42 }} dpr={[1, 1.75]} onPointerMissed={() => { document.body.style.cursor = ""; }}>
+      <color attach="background" args={["#120b07"]} />
+      <fog attach="fog" args={["#120b07", 20, 40]} />
+      <ambientLight intensity={0.22} color="#ffd9b0" />
+      <hemisphereLight args={["#ffe2bd", "#1a0e07", 0.35]} />
+      <directionalLight position={[6, 10, 8]} intensity={0.55} color="#ffd7a8" castShadow shadow-mapSize={[1024, 1024]} />
+      <OfficeRoom width={roomW} zBack={zBack} zFront={zFront}
+        rugCenter={[0, rows * cell / 2 - cell / 2]} rugSize={[Math.max(6, cols * cell + 1), Math.max(5, rows * cell + 1)]} />
+      <ContactShadows position={[0, 0.012, (zBack + zFront) / 2]} scale={Math.max(roomW, zFront - zBack)} far={3} blur={2.4} opacity={0.6} resolution={512} color="#000000" />
       {debts.map((d, i) => (
         <DebtCrates key={d.id} pile={d} count={Math.min(12, Math.max(1, Math.round(d.value / unit / 6)))}
           position={[i * 1.8 - ((debts.length - 1) * 1.8) / 2 - 0.3, 0, debtZ]} onSelect={onSelect} isPrivate={isPrivate} delay={0.25 + (assets.length + i) * 0.09}
@@ -246,7 +233,10 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
           // biggest show full labels (the rest show their name, and everything on hover).
           labelLift={((i % cols) + Math.floor(i / cols)) % 2 * 0.55} fullLabel={assets.length <= 8 || i < 6} tint={tintByChange} />
       ))}
-      <OrbitControls enablePan={false} minDistance={6} maxDistance={26} maxPolarAngle={Math.PI / 2.15} autoRotate autoRotateSpeed={0.35} target={[0, 0.5, rows * cell / 2 - 1.5]} />
+      {/* The camera stays in the open front-right of the room: never behind a wall or under
+          the floor (where only the floating labels would show). */}
+      <OrbitControls enablePan={false} minDistance={5} maxDistance={Math.min(20, roomW)} minPolarAngle={0.35} maxPolarAngle={Math.PI / 2.3}
+        minAzimuthAngle={0.05} maxAzimuthAngle={1.45} target={[0, 0.6, rows * cell / 2 - 1.5]} />
     </Canvas>
   );
 }

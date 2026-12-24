@@ -1,0 +1,295 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { useFrame } from "@react-three/fiber";
+import * as THREE from "three";
+
+// The room the vault sits in: a gentleman's office. Walnut paneling, a hardwood floor with
+// an oriental rug, a bourbon shelf, a fireplace, and a leather armchair beside a side table
+// where two cigars burn. Textures are painted on canvases at load (no image downloads).
+// Scene materials, not UI chrome: WebGL can't read CSS variables, so colors are constants.
+
+const WOOD = { dark: "#2a170d", mid: "#3d2414", light: "#5a3820", trim: "#1c0f08", brass: "#b08a4a" };
+const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+function canvasTexture(w: number, h: number, paint: (c: CanvasRenderingContext2D) => void, repeat: [number, number] = [1, 1]) {
+  const canvas = document.createElement("canvas");
+  canvas.width = w; canvas.height = h;
+  paint(canvas.getContext("2d")!);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat[0], repeat[1]);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Rows of planks in slightly different browns, with grain streaks and staggered seams.
+function useFloorTexture(repeat: [number, number]) {
+  const [tex] = useState(() => canvasTexture(512, 512, (c) => {
+    const rows = 8, rowH = 512 / rows;
+    for (let r = 0; r < rows; r++) {
+      let x = -((r * 97) % 180);
+      while (x < 512) {
+        const len = 160 + ((r * 53 + x) % 120);
+        const shade = 28 + ((r * 31 + x * 7) % 22);
+        c.fillStyle = `hsl(24, 45%, ${shade}%)`;
+        c.fillRect(x, r * rowH, len, rowH);
+        c.strokeStyle = "rgba(0,0,0,0.12)";
+        for (let g = 0; g < 6; g++) {
+          c.beginPath();
+          const gy = r * rowH + 6 + g * (rowH / 6);
+          c.moveTo(x, gy); c.bezierCurveTo(x + len / 3, gy + 3, x + (2 * len) / 3, gy - 3, x + len, gy);
+          c.stroke();
+        }
+        c.fillStyle = "rgba(0,0,0,0.55)";
+        c.fillRect(x + len - 2, r * rowH, 2, rowH);
+        x += len;
+      }
+      c.fillStyle = "rgba(0,0,0,0.6)";
+      c.fillRect(0, r * rowH, 512, 2);
+    }
+  }, repeat));
+  return tex;
+}
+
+// Raised panels with darker rails: the classic study wall.
+function usePanelTexture(repeat: [number, number]) {
+  const [tex] = useState(() => canvasTexture(256, 512, (c) => {
+    c.fillStyle = WOOD.mid; c.fillRect(0, 0, 256, 512);
+    c.fillStyle = WOOD.dark;
+    c.fillRect(0, 0, 256, 20); c.fillRect(0, 492, 256, 20); c.fillRect(0, 0, 18, 512); c.fillRect(238, 0, 18, 512);
+    c.fillRect(0, 250, 256, 14);
+    for (const [y, h] of [[40, 190], [284, 190]] as const) {
+      const g = c.createLinearGradient(40, y, 216, y + h);
+      g.addColorStop(0, "#4a2c18"); g.addColorStop(1, "#33200f");
+      c.fillStyle = g; c.fillRect(40, y, 176, h);
+      c.strokeStyle = "rgba(255,220,170,0.08)"; c.lineWidth = 3; c.strokeRect(40, y, 176, h);
+      c.strokeStyle = "rgba(0,0,0,0.35)"; c.lineWidth = 2; c.strokeRect(46, y + 6, 164, h - 12);
+    }
+  }, repeat));
+  return tex;
+}
+
+// Deep red rug with a navy border and a gold medallion pattern.
+function useRugTexture() {
+  const [tex] = useState(() => canvasTexture(512, 512, (c) => {
+    c.fillStyle = "#5c1414"; c.fillRect(0, 0, 512, 512);
+    c.fillStyle = "#16213a"; c.fillRect(0, 0, 512, 44); c.fillRect(0, 468, 512, 44); c.fillRect(0, 0, 44, 512); c.fillRect(468, 0, 44, 512);
+    c.strokeStyle = "#b08a4a"; c.lineWidth = 4; c.strokeRect(52, 52, 408, 408); c.strokeRect(20, 20, 472, 472);
+    c.fillStyle = "rgba(176,138,74,0.55)";
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      c.beginPath(); c.ellipse(256 + Math.cos(a) * 90, 256 + Math.sin(a) * 90, 26, 12, a, 0, Math.PI * 2); c.fill();
+    }
+    c.beginPath(); c.arc(256, 256, 48, 0, Math.PI * 2); c.fillStyle = "#16213a"; c.fill();
+    c.beginPath(); c.arc(256, 256, 30, 0, Math.PI * 2); c.fillStyle = "#b08a4a"; c.fill();
+    for (let x = 70; x < 450; x += 38) for (let y = 70; y < 450; y += 38) {
+      if (Math.hypot(x - 256, y - 256) < 140) continue;
+      c.fillStyle = "rgba(22,33,58,0.6)"; c.fillRect(x, y, 6, 6);
+    }
+  }));
+  return tex;
+}
+
+function Bottle({ position, color, height = 0.62, label = "#e9dcc0" }: { position: [number, number, number]; color: string; height?: number; label?: string }) {
+  return (
+    <group position={position}>
+      <mesh position={[0, height / 2, 0]} castShadow>
+        <cylinderGeometry args={[0.1, 0.11, height, 16]} />
+        <meshStandardMaterial color={color} roughness={0.15} metalness={0.1} transparent opacity={0.82} emissive={color} emissiveIntensity={0.25} />
+      </mesh>
+      <mesh position={[0, height + 0.08, 0]}><cylinderGeometry args={[0.035, 0.06, 0.16, 12]} /><meshStandardMaterial color={color} transparent opacity={0.85} /></mesh>
+      <mesh position={[0, height + 0.19, 0]}><cylinderGeometry args={[0.04, 0.04, 0.07, 12]} /><meshStandardMaterial color="#111" roughness={0.5} /></mesh>
+      <mesh position={[0, height * 0.45, 0]}><cylinderGeometry args={[0.112, 0.112, height * 0.32, 16, 1, true]} /><meshStandardMaterial color={label} roughness={0.9} /></mesh>
+    </group>
+  );
+}
+
+function BourbonShelf({ position }: { position: [number, number, number] }) {
+  const ambers = ["#b5651d", "#8b4513", "#c9822b", "#a0522d", "#d2913a", "#7a3b10"];
+  return (
+    <group position={position}>
+      <mesh position={[0, 1.9, -0.05]}><boxGeometry args={[3.2, 3.8, 0.1]} /><meshStandardMaterial color={WOOD.trim} /></mesh>
+      {[0, 1, 2, 3].map((k) => (
+        <mesh key={k} position={[0, 0.35 + k * 1.05, 0.2]} castShadow receiveShadow>
+          <boxGeometry args={[3.2, 0.08, 0.55]} /><meshStandardMaterial color={WOOD.light} roughness={0.6} />
+        </mesh>
+      ))}
+      {[-1.6, 1.6].map((x) => (
+        <mesh key={x} position={[x, 1.9, 0.2]}><boxGeometry args={[0.1, 3.8, 0.55]} /><meshStandardMaterial color={WOOD.dark} /></mesh>
+      ))}
+      {[0, 1, 2].map((shelf) =>
+        Array.from({ length: 6 }, (_, i) => (
+          <Bottle key={`${shelf}-${i}`} position={[-1.25 + i * 0.5, 0.39 + shelf * 1.05, 0.22]}
+            color={ambers[(i + shelf * 2) % ambers.length]} height={0.5 + ((i * 7 + shelf * 3) % 4) * 0.06} />
+        )))}
+      {/* a decanter and glasses on the top shelf */}
+      <mesh position={[-0.9, 3.65, 0.22]} castShadow><sphereGeometry args={[0.22, 20, 16]} /><meshStandardMaterial color="#c47a2c" transparent opacity={0.75} roughness={0.1} emissive="#7a3b10" emissiveIntensity={0.3} /></mesh>
+      {[0.2, 0.6, 1.0].map((x) => (
+        <mesh key={x} position={[x, 3.5, 0.22]}><cylinderGeometry args={[0.09, 0.08, 0.18, 14]} /><meshStandardMaterial color="#e8eef0" transparent opacity={0.35} roughness={0.05} /></mesh>
+      ))}
+      {/* warm light from inside the shelf makes the glass glow */}
+      <pointLight position={[0, 2.2, 0.8]} intensity={6} distance={4.5} color="#ffb060" />
+    </group>
+  );
+}
+
+// One cigar resting on the ashtray: an ember that flickers, and smoke that drifts up.
+function Cigar({ position, rotation = 0 }: { position: [number, number, number]; rotation?: number }) {
+  const ember = useRef<THREE.MeshStandardMaterial>(null);
+  const points = useRef<THREE.Points>(null);
+  const [still] = useState(prefersReducedMotion);
+  const N = 36;
+  const particles = useRef(Array.from({ length: N }, (_, i) => ({ age: (i / N) * 3.2, seed: (i * 1.7) % 10 })));
+  const [startPositions] = useState(() => new Float32Array(N * 3));
+  const [sprite] = useState(() => canvasTexture(64, 64, (c) => {
+    const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, "rgba(220,220,220,0.9)"); g.addColorStop(1, "rgba(220,220,220,0)");
+    c.fillStyle = g; c.fillRect(0, 0, 64, 64);
+  }));
+  // the burning end, in the cigar's own coordinates
+  const tip: [number, number, number] = [0.27, 0.035, 0];
+  useFrame((s, dt) => {
+    if (ember.current) ember.current.emissiveIntensity = still ? 1.4 : 1.1 + Math.sin(s.clock.elapsedTime * 7) * 0.25 + Math.random() * 0.25;
+    if (!points.current || still) return;
+    const attr = points.current.geometry.attributes.position as THREE.BufferAttribute;
+    const arr = attr.array as Float32Array;
+    particles.current.forEach((p, i) => {
+      p.age += dt;
+      if (p.age > 3.2) { p.age = 0; p.seed = (p.seed + 3.7) % 10; }
+      const t = p.age;
+      arr[i * 3] = tip[0] + Math.sin(t * 1.3 + p.seed) * 0.08 * t;
+      arr[i * 3 + 1] = tip[1] + t * 0.32;
+      arr[i * 3 + 2] = Math.cos(t * 1.1 + p.seed) * 0.06 * t;
+    });
+    attr.needsUpdate = true;
+  });
+  return (
+    <group position={position} rotation={[0, rotation, 0]}>
+      <mesh rotation={[0, 0, Math.PI / 2]} castShadow>
+        <cylinderGeometry args={[0.035, 0.035, 0.5, 12]} /><meshStandardMaterial color="#5b3a1e" roughness={0.9} />
+      </mesh>
+      <mesh position={[-0.12, 0, 0]} rotation={[0, 0, Math.PI / 2]}><cylinderGeometry args={[0.037, 0.037, 0.05, 12]} /><meshStandardMaterial color="#b08a4a" metalness={0.6} roughness={0.3} /></mesh>
+      <mesh position={[0.255, 0, 0]}><sphereGeometry args={[0.036, 12, 10]} /><meshStandardMaterial ref={ember} color="#3a0d00" emissive="#ff5a1a" emissiveIntensity={1.2} /></mesh>
+      <points ref={points}>
+        <bufferGeometry><bufferAttribute attach="attributes-position" args={[startPositions, 3]} /></bufferGeometry>
+        <pointsMaterial map={sprite} size={0.22} transparent opacity={still ? 0 : 0.32} depthWrite={false} color="#cfcfcf" sizeAttenuation />
+      </points>
+      <pointLight position={[0.27, 0.05, 0]} intensity={0.6} distance={1.2} color="#ff6a2a" />
+    </group>
+  );
+}
+
+function SideTableWithCigars({ position }: { position: [number, number, number] }) {
+  return (
+    <group position={position}>
+      {/* table */}
+      <mesh position={[0, 0.62, 0]} castShadow receiveShadow><cylinderGeometry args={[0.6, 0.6, 0.06, 32]} /><meshStandardMaterial color={WOOD.light} roughness={0.4} /></mesh>
+      <mesh position={[0, 0.31, 0]}><cylinderGeometry args={[0.07, 0.12, 0.6, 16]} /><meshStandardMaterial color={WOOD.dark} /></mesh>
+      <mesh position={[0, 0.03, 0]}><cylinderGeometry args={[0.35, 0.4, 0.06, 24]} /><meshStandardMaterial color={WOOD.dark} /></mesh>
+      {/* crystal ashtray with two cigars resting on it */}
+      <mesh position={[0.05, 0.69, 0]}><cylinderGeometry args={[0.2, 0.18, 0.07, 24]} /><meshStandardMaterial color="#d8e6ea" transparent opacity={0.45} roughness={0.05} /></mesh>
+      <Cigar position={[-0.05, 0.75, 0.05]} rotation={0.3} />
+      <Cigar position={[0.05, 0.75, -0.06]} rotation={-2.4} />
+      {/* a pour of bourbon */}
+      <mesh position={[-0.32, 0.74, 0.22]}><cylinderGeometry args={[0.085, 0.075, 0.18, 16]} /><meshStandardMaterial color="#eef3f4" transparent opacity={0.3} roughness={0.05} /></mesh>
+      <mesh position={[-0.32, 0.7, 0.22]}><cylinderGeometry args={[0.075, 0.07, 0.08, 16]} /><meshStandardMaterial color="#b5651d" transparent opacity={0.85} emissive="#7a3b10" emissiveIntensity={0.4} /></mesh>
+    </group>
+  );
+}
+
+function Armchair({ position, rotation = 0 }: { position: [number, number, number]; rotation?: number }) {
+  const leather = { color: "#4a1410", roughness: 0.55 };
+  return (
+    <group position={position} rotation={[0, rotation, 0]}>
+      <mesh position={[0, 0.35, 0]} castShadow><boxGeometry args={[1.1, 0.4, 1]} /><meshStandardMaterial {...leather} /></mesh>
+      <mesh position={[0, 0.95, -0.42]} castShadow><boxGeometry args={[1.1, 1.0, 0.22]} /><meshStandardMaterial {...leather} /></mesh>
+      {[-0.5, 0.5].map((x) => (
+        <mesh key={x} position={[x, 0.65, 0]} castShadow><boxGeometry args={[0.18, 0.5, 1]} /><meshStandardMaterial {...leather} /></mesh>
+      ))}
+      {[[-0.45, -0.4], [0.45, -0.4], [-0.45, 0.4], [0.45, 0.4]].map(([x, z]) => (
+        <mesh key={`${x}${z}`} position={[x, 0.08, z]}><cylinderGeometry args={[0.04, 0.03, 0.16, 8]} /><meshStandardMaterial color={WOOD.trim} /></mesh>
+      ))}
+    </group>
+  );
+}
+
+function Fireplace({ position }: { position: [number, number, number] }) {
+  const glow = useRef<THREE.MeshBasicMaterial>(null);
+  const light = useRef<THREE.PointLight>(null);
+  const [still] = useState(prefersReducedMotion);
+  useFrame((s) => {
+    if (still) return;
+    const f = 0.85 + Math.sin(s.clock.elapsedTime * 5.3) * 0.08 + Math.sin(s.clock.elapsedTime * 11.7) * 0.05;
+    if (light.current) light.current.intensity = 9 * f;
+    if (glow.current) glow.current.color.setRGB(1, 0.38 * f + 0.1, 0.08);
+  });
+  return (
+    <group position={position} rotation={[0, Math.PI / 2, 0]}>
+      <mesh position={[0, 0.9, 0]}><boxGeometry args={[2.2, 1.8, 0.4]} /><meshStandardMaterial color="#2b2522" roughness={0.9} /></mesh>
+      <mesh position={[0, 1.85, 0.1]} castShadow><boxGeometry args={[2.5, 0.12, 0.6]} /><meshStandardMaterial color={WOOD.light} /></mesh>
+      <mesh position={[0, 0.65, 0.21]}><planeGeometry args={[1.2, 0.9]} /><meshBasicMaterial color="#0d0806" /></mesh>
+      <mesh position={[0, 0.45, 0.22]}><planeGeometry args={[1.0, 0.45]} /><meshBasicMaterial ref={glow} color="#ff6a1a" transparent opacity={0.85} /></mesh>
+      <pointLight ref={light} position={[0, 0.6, 0.8]} intensity={9} distance={7} color="#ff7a30" />
+    </group>
+  );
+}
+
+function Sconce({ position, rotationY = 0 }: { position: [number, number, number]; rotationY?: number }) {
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh><boxGeometry args={[0.12, 0.3, 0.06]} /><meshStandardMaterial color={WOOD.brass} metalness={0.7} roughness={0.3} /></mesh>
+      <mesh position={[0, 0.12, 0.16]}><cylinderGeometry args={[0.1, 0.14, 0.18, 16, 1, true]} /><meshStandardMaterial color="#f3e3c3" emissive="#ffcf8a" emissiveIntensity={0.8} side={THREE.DoubleSide} /></mesh>
+      <pointLight position={[0, 0.15, 0.3]} intensity={5} distance={5} color="#ffc27a" />
+    </group>
+  );
+}
+
+// Back wall at zBack, left wall at xLeft; the floor spans the room.
+export default function OfficeRoom({ width, zBack, zFront, rugCenter, rugSize }: {
+  width: number; zBack: number; zFront: number; rugCenter: [number, number]; rugSize: [number, number];
+}) {
+  const depth = zFront - zBack;
+  const xLeft = -width / 2;
+  const floorTex = useFloorTexture([width / 4, depth / 4]);
+  const backPanels = usePanelTexture([width / 1.6, 1]);
+  const sidePanels = usePanelTexture([depth / 1.6, 1]);
+  const rugTex = useRugTexture();
+  const wallH = 5.2;
+  return (
+    <group>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, (zBack + zFront) / 2]} receiveShadow>
+        <planeGeometry args={[width, depth]} />
+        <meshStandardMaterial map={floorTex} roughness={0.55} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[rugCenter[0], 0.006, rugCenter[1]]} receiveShadow>
+        <planeGeometry args={rugSize} />
+        <meshStandardMaterial map={rugTex} roughness={0.95} />
+      </mesh>
+      {/* walls with crown molding and a baseboard */}
+      <mesh position={[0, wallH / 2, zBack]} receiveShadow>
+        <boxGeometry args={[width, wallH, 0.15]} /><meshStandardMaterial map={backPanels} roughness={0.7} />
+      </mesh>
+      <mesh position={[xLeft, wallH / 2, (zBack + zFront) / 2]} rotation={[0, Math.PI / 2, 0]} receiveShadow>
+        <boxGeometry args={[depth, wallH, 0.15]} /><meshStandardMaterial map={sidePanels} roughness={0.7} />
+      </mesh>
+      <mesh position={[0, wallH - 0.1, zBack + 0.12]}><boxGeometry args={[width, 0.2, 0.12]} /><meshStandardMaterial color={WOOD.trim} /></mesh>
+      <mesh position={[0, 0.1, zBack + 0.1]}><boxGeometry args={[width, 0.2, 0.08]} /><meshStandardMaterial color={WOOD.trim} /></mesh>
+      <mesh position={[xLeft + 0.1, 0.1, (zBack + zFront) / 2]}><boxGeometry args={[0.08, 0.2, depth]} /><meshStandardMaterial color={WOOD.trim} /></mesh>
+
+      <BourbonShelf position={[width / 2 - 2.4, 0, zBack + 0.1]} />
+      <Fireplace position={[xLeft + 0.25, 0, zBack + depth * 0.45]} />
+      <Sconce position={[-1.2, 3.2, zBack + 0.1]} />
+      <Sconce position={[xLeft + 0.1, 3.2, zBack + depth * 0.2]} rotationY={Math.PI / 2} />
+      <Sconce position={[xLeft + 0.1, 3.2, zBack + depth * 0.72]} rotationY={Math.PI / 2} />
+      {/* a framed painting above the fireplace */}
+      <group position={[xLeft + 0.1, 3.3, zBack + depth * 0.45]} rotation={[0, Math.PI / 2, 0]}>
+        <mesh><boxGeometry args={[1.6, 1.1, 0.06]} /><meshStandardMaterial color={WOOD.brass} metalness={0.6} roughness={0.35} /></mesh>
+        <mesh position={[0, 0, 0.035]}><planeGeometry args={[1.4, 0.9]} /><meshStandardMaterial color="#1f2f26" roughness={0.9} /></mesh>
+      </group>
+      <Armchair position={[xLeft + 1.6, 0, zFront - 1.6]} rotation={Math.PI * 0.75} />
+      <SideTableWithCigars position={[xLeft + 2.8, 0, zFront - 1.2]} />
+    </group>
+  );
+}
