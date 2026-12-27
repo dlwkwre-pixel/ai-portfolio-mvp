@@ -144,6 +144,53 @@ function cashColor(change: number | null | undefined, tint: boolean): THREE.Colo
 }
 
 // Bundles for one pile: up to 36 per pallet, pallets laid side by side in a 2-wide cluster.
+// The messy vault: no pallets. A pile's bundles land in a few heaps around its spot, some
+// tumble loose across the floor, and single bills lie scattered among them. Seeded by the
+// pile's id, so the mess is the same mess every visit.
+type Placed = { p: THREE.Vector3; q: THREE.Quaternion };
+function seeded(seed: string) {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) { h ^= seed.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return () => { h = Math.imul(h ^ (h >>> 15), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
+}
+function messyLayout(count: number, seed: string): { bundles: Placed[]; bills: Placed[]; top: number } {
+  const rnd = seeded(seed);
+  const e = new THREE.Euler();
+  const quat = (x: number, y: number, z: number) => new THREE.Quaternion().setFromEuler(e.set(x, y, z));
+  const looseN = count <= 2 ? 0 : Math.round(count * 0.25);
+  const heapN = count - looseN;
+  const heaps = Math.max(1, Math.min(3, Math.ceil(heapN / 12)));
+  const centers = Array.from({ length: heaps }, (_, k) => {
+    const a = (k / heaps) * Math.PI * 2 + rnd() * 1.2, r = heaps === 1 ? 0 : 0.55 + rnd() * 0.35;
+    return [Math.cos(a) * r + 0.6, Math.sin(a) * r + 0.4] as const;
+  });
+  const bundles: Placed[] = [];
+  let top = BUNDLE.h;
+  for (let i = 0; i < heapN; i++) {
+    const heap = i % heaps, j = Math.floor(i / heaps);
+    // a rough cone: wide at the bottom, fewer bundles each layer up
+    let layer = 0, left = j;
+    while (left >= Math.max(1, 7 - layer * 2)) { left -= Math.max(1, 7 - layer * 2); layer++; }
+    const ring = Math.max(0, 0.34 - layer * 0.1);
+    const a = rnd() * Math.PI * 2;
+    const y = BUNDLE.h / 2 + layer * (BUNDLE.h * 0.85);
+    top = Math.max(top, y + BUNDLE.h / 2);
+    bundles.push({
+      p: new THREE.Vector3(centers[heap][0] + Math.cos(a) * ring * (0.5 + rnd() * 0.6), y, centers[heap][1] + Math.sin(a) * ring * (0.5 + rnd() * 0.6)),
+      q: quat((rnd() - 0.5) * 0.3, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.3),
+    });
+  }
+  for (let i = 0; i < looseN; i++) {
+    const a = rnd() * Math.PI * 2, r = 0.9 + rnd() * 1.1;
+    bundles.push({ p: new THREE.Vector3(0.6 + Math.cos(a) * r, BUNDLE.h / 2, 0.4 + Math.sin(a) * r), q: quat(0, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.06) });
+  }
+  const bills: Placed[] = Array.from({ length: Math.min(48, 6 + count) }, () => {
+    const a = rnd() * Math.PI * 2, r = 0.3 + rnd() * 2.0;
+    return { p: new THREE.Vector3(0.6 + Math.cos(a) * r, 0.006 + rnd() * 0.01, 0.4 + Math.sin(a) * r), q: quat((rnd() - 0.5) * 0.05, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.05) };
+  });
+  return { bundles, bills, top };
+}
+
 function bundlePositions(count: number): THREE.Vector3[] {
   const out: THREE.Vector3[] = [];
   for (let i = 0; i < count; i++) {
@@ -215,7 +262,7 @@ function LabelResolver() {
     }).sort((a, b) => b.p - a.p);
     const placed: { l: number; r: number; t: number; b: number }[] = [];
     for (const it of items) {
-      if (it.behind) { it.e.el.style.opacity = "0"; continue; }
+      if (it.behind || it.p === -Infinity) { it.e.el.style.opacity = "0"; it.e.el.style.pointerEvents = "none"; continue; }
       let shift: number | null = null;
       for (let k = 0; k < 5; k++) {
         const dy = -k * (it.h + 4);
@@ -237,7 +284,7 @@ function PileLabel({ pile, owed, full, active, isPrivate, onSelect, labelRef }: 
   const showAll = full || active;
   const day = pile.dayChange ?? 0;
   return (
-    <button ref={labelRef} type="button" onClick={() => onSelect(pile)} style={{ ...labelStyle(active), transition: "transform 0.25s ease, opacity 0.25s ease, border-color 0.15s, background 0.15s" }}>
+    <button ref={labelRef} type="button" onClick={() => onSelect(pile)} style={{ ...labelStyle(active), opacity: 0, transition: "transform 0.25s ease, opacity 0.25s ease, border-color 0.15s, background 0.15s" }}>
       <span style={{ color: owed ? "var(--red)" : "var(--green)", marginRight: "5px" }}>●</span>
       {shortLabel(pile.label)}
       {showAll && <> {isPrivate ? "••••" : owed ? `−${compact(pile.value)}` : compact(pile.value)}</>}
@@ -253,11 +300,14 @@ function PileLabel({ pile, owed, full, active, isPrivate, onSelect, labelRef }: 
   );
 }
 
-function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, fullLabel = true, tint = false, focused = false }: {
+function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, fullLabel = true, tint = false, focused = false, messy = false, labelsAlways = false }: {
   pile: VaultPile; count: number; position: [number, number, number]; onSelect: (p: VaultPile) => void; isPrivate: boolean;
   delay?: number; fullLabel?: boolean; tint?: boolean; focused?: boolean;
+  messy?: boolean;        // scattered on the floor instead of stacked on pallets
+  labelsAlways?: boolean; // otherwise the tag shows only on hover / when focused
 }) {
   const ref = useRef<THREE.InstancedMesh>(null);
+  const billsRef = useRef<THREE.InstancedMesh>(null);
   const day = pile.dayChange ?? 0;
   const pulse = Math.abs(day) >= 1 ? (day > 0 ? UP : DOWN) : null;
   const { group, hovered, still, hoverProps } = useRiseAndHover(delay);
@@ -272,11 +322,19 @@ function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, fullL
     for (const m of mats as THREE.MeshStandardMaterial[]) { m.emissive.copy(pulse); m.emissiveIntensity = hovered ? 0.35 : breath; }
   });
   const spots = useMemo(() => bundlePositions(count), [count]);
+  const mess = useMemo(() => (messy ? messyLayout(count, pile.id) : null), [messy, count, pile.id]);
   const color = useMemo(() => cashColor(pile.change, tint), [pile.change, tint]);
   const pallets = Math.max(1, Math.ceil(count / PER_PALLET));
   useLayoutEffect(() => {
-    // Hand-stacked, not machine-perfect: each bundle a few degrees and millimeters off.
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
+    if (mess) {
+      mess.bundles.forEach((b, i) => { m.compose(b.p, b.q, one); ref.current?.setMatrixAt(i, m); });
+      mess.bills.forEach((b, i) => { m.compose(b.p, b.q, one); billsRef.current?.setMatrixAt(i, m); });
+      if (ref.current) ref.current.instanceMatrix.needsUpdate = true;
+      if (billsRef.current) billsRef.current.instanceMatrix.needsUpdate = true;
+      return;
+    }
+    // Hand-stacked, not machine-perfect: each bundle a few degrees and millimeters off.
     spots.forEach((p, i) => {
       const j = Math.sin(i * 12.9898) * 43758.5453; const r = j - Math.floor(j);
       q.setFromAxisAngle(up, (r - 0.5) * 0.09);
@@ -284,21 +342,25 @@ function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, fullL
       ref.current?.setMatrixAt(i, m);
     });
     if (ref.current) ref.current.instanceMatrix.needsUpdate = true;
-  }, [spots]);
+  }, [spots, mess]);
   // Each pile gets its own copy of the bill materials (so tint and glow stay per pile).
   useLayoutEffect(() => {
     if (!ref.current) return;
     const mats = getBillMaterials().map((m) => { const c = m.clone(); c.color.copy(color); return c; });
     ref.current.material = mats;
+    if (billsRef.current) billsRef.current.material = mats;
     return () => mats.forEach((m) => m.dispose());
-  }, [color]);
-  const top = 0.16 + Math.min(LAYERS, Math.ceil(Math.min(count, PER_PALLET) / PER_LAYER)) * (BUNDLE.h + 0.01);
-  const spanX = (Math.min(pallets, 2) - 1) * (PALLET_SIZE + 0.15);
-  const labelRef = useRegisterLabel(pile.id, [position[0] + spanX / 2, top + 0.45, position[2]], () => (focused ? 3e12 : hovered ? 2e12 : pile.value));
+  }, [color, messy]);
+  const top = mess ? mess.top : 0.16 + Math.min(LAYERS, Math.ceil(Math.min(count, PER_PALLET) / PER_LAYER)) * (BUNDLE.h + 0.01);
+  const spanX = mess ? 1.2 : (Math.min(pallets, 2) - 1) * (PALLET_SIZE + 0.15);
+  const labelX = mess ? 0.6 : spanX / 2, labelZ = mess ? 0.4 : 0;
+  // -Infinity: hidden until pointed at (the resolver skips it)
+  const labelRef = useRegisterLabel(pile.id, [position[0] + labelX, top + 0.45, position[2] + labelZ],
+    () => (focused ? 3e12 : hovered ? 2e12 : labelsAlways ? pile.value : -Infinity));
   return (
     <group position={position}>
       <group ref={group} onClick={(e) => { e.stopPropagation(); onSelect(pile); }} {...hoverProps}>
-        {Array.from({ length: pallets }, (_, k) => (
+        {!messy && Array.from({ length: pallets }, (_, k) => (
           <Pallet key={k} position={[(k % 2) * (PALLET_SIZE + 0.15), 0, Math.floor(k / 2) * (PALLET_SIZE + 0.15)]}
             size={count < PER_ROW ? [count * (BUNDLE.w + 0.02) + 0.16, 0.4] : [PALLET_SIZE, PALLET_SIZE]} />
         ))}
@@ -307,10 +369,16 @@ function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, fullL
           scale={[1, day <= -1 ? 0.95 : 1, 1]} rotation={[0, 0, day <= -1 ? 0.02 : 0]}>
           <boxGeometry args={[BUNDLE.w, BUNDLE.h, BUNDLE.d]} />
         </instancedMesh>
+        {mess && (
+          // single bills strewn on the floor
+          <instancedMesh key={`bills-${mess.bills.length}`} ref={billsRef} args={[undefined, undefined, mess.bills.length]} receiveShadow>
+            <boxGeometry args={[BUNDLE.w, 0.004, BUNDLE.d]} />
+          </instancedMesh>
+        )}
       </group>
       {/* up today: now and then a bill flutters off the top */}
-      {day >= 1 && <FlutterBill top={[spanX / 2, top + 0.05, 0]} billTexture={billFace()} />}
-      <Html position={[spanX / 2, top + 0.45, 0]} center zIndexRange={hovered || focused ? [40, 30] : [20, 0]}>
+      {day >= 1 && <FlutterBill top={[labelX, top + 0.05, labelZ]} billTexture={billFace()} />}
+      <Html position={[labelX, top + 0.45, labelZ]} center zIndexRange={hovered || focused ? [40, 30] : [20, 0]}>
         <PileLabel pile={pile} owed={false} full={fullLabel || focused} active={hovered || focused} isPrivate={isPrivate} onSelect={onSelect} labelRef={labelRef} />
       </Html>
     </group>
@@ -417,7 +485,7 @@ function CameraRig({ target, distance }: { target: [number, number, number]; dis
   return null;
 }
 
-export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = false, focusId = null, layout = null, arranging = false, onSlotTap, newHigh = false, milestone = false, weather = null, goals = [], onGoalSelect }: {
+export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = false, focusId = null, layout = null, arranging = false, onSlotTap, newHigh = false, milestone = false, weather = null, goals = [], onGoalSelect, messy = false }: {
   piles: VaultPile[];
   onSelect: (p: VaultPile) => void;   // a pile (or its label) was tapped
   isPrivate: boolean;
@@ -430,6 +498,7 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
   milestone?: boolean;                // crossed a round number since last visit: bills rain down
   weather?: WindowWeather | null;     // live weather outside the windows
   goals?: VaultGoal[];                // savings goals, as jars on the back bench
+  messy?: boolean;                    // cash strewn across the floor instead of on pallets
   onGoalSelect?: (g: VaultGoal) => void;
 }) {
   const [registry] = useState(() => new Map<string, LabelEntry>());
@@ -500,7 +569,8 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
           <CashPile key={a.id} pile={a} count={counts[i]}
             position={assetSpots[i]} onSelect={onSelect} isPrivate={isPrivate} delay={0.15 + i * 0.09}
             // in a crowded vault only the eight biggest show full labels (the rest their name)
-            fullLabel={lowPower ? assets.length <= 4 || i < 4 : assets.length <= 10 || i < 8} tint={tintByChange} focused={focusId === a.id} />
+            fullLabel={lowPower ? assets.length <= 4 || i < 4 : assets.length <= 10 || i < 8} tint={tintByChange} focused={focusId === a.id}
+            messy={messy} labelsAlways={arranging} />
         ))}
         {goals.length > 0 && (
           // back wall, between the grandfather clock and the bourbon shelf

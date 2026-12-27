@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import type { VaultPile } from "./vault-scene";
 import { assignSlots, centerSlot, moveTo } from "./vault-layout";
@@ -23,6 +23,11 @@ const VaultScene = dynamic(() => import("./vault-scene"), {
 });
 
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
+// Tidy (pallets) or messy (cash all over the floor), remembered on this device.
+const MESSY_KEY = "bt-vault-messy";
+const subscribeMessy = (cb: () => void) => { window.addEventListener("storage", cb); window.addEventListener("bt-vault-messy", cb); return () => { window.removeEventListener("storage", cb); window.removeEventListener("bt-vault-messy", cb); }; };
+const readMessy = () => { try { return localStorage.getItem(MESSY_KEY) === "1"; } catch { return false; } };
+const writeMessy = (on: boolean) => { try { localStorage.setItem(MESSY_KEY, on ? "1" : "0"); } catch { /* storage blocked */ } window.dispatchEvent(new Event("bt-vault-messy")); };
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPrivate, title = "Net worth vault", summary, hint, tintByChange = false, highWater = null, timelapse = false, showGoals = false }: {
@@ -40,6 +45,7 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
   showGoals?: boolean; // savings goals as jars on the back bench
 }) {
   const [focusId, setFocusId] = useState<string | null>(null);
+  const messy = useSyncExternalStore(subscribeMessy, readMessy, () => false);
   // Live weather outside the windows. The location is asked for once (on tap), rounded to
   // ~10 km, and remembered on this device.
   const [weather, setWeather] = useState<WeatherNow | null>(null);
@@ -175,6 +181,14 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
             Live weather
           </button>
         )}
+        <div role="group" aria-label="How the cash sits" style={{ display: "inline-flex", padding: "2px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-subtle)", background: "var(--bg-elevated)" }}>
+          {([["Tidy", false], ["Messy", true]] as const).map(([label, on]) => (
+            <button key={label} type="button" aria-pressed={messy === on} onClick={() => writeMessy(on)}
+              style={{ minHeight: "32px", padding: "0 10px", borderRadius: "var(--radius-sm)", border: "none", background: messy === on ? "rgba(14,165,160,0.14)" : "transparent", color: messy === on ? "var(--brand-blue)" : "var(--text-secondary)", fontFamily: "var(--font-body)", fontSize: "var(--text-xs)", fontWeight: 600, cursor: "pointer" }}>
+              {label}
+            </button>
+          ))}
+        </div>
         {timelapse && (
           <button type="button" onClick={lapsing ? () => setLapseState("off") : startLapse} disabled={lapseState === "loading"}
             style={{ minHeight: "36px", padding: "0 12px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-subtle)", background: "var(--bg-elevated)", color: "var(--text-secondary)", fontFamily: "var(--font-body)", fontSize: "var(--text-xs)", fontWeight: 600, cursor: "pointer", opacity: lapseState === "loading" ? 0.6 : 1 }}>
@@ -200,7 +214,7 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
         <VaultScene piles={scenePiles} onSelect={tapPile} focusId={arranging ? picked : focusId}
           layout={layout} arranging={arranging} onSlotTap={tapSlot}
           newHigh={celebrate.newHigh && !lapsing} milestone={celebrate.milestone && !lapsing} weather={weather?.condition ?? null}
-          isPrivate={isPrivate} tintByChange={tintByChange}
+          isPrivate={isPrivate} tintByChange={tintByChange} messy={messy}
           goals={lapsing || arranging ? [] : goals} onGoalSelect={(g) => { setFocusId(null); setGoalFocus(g); }} />
         {goalFocus && !arranging && !lapsing && !focused && (
           <div style={{ position: "absolute", left: "12px", top: "12px", maxWidth: "calc(100% - 24px)", padding: "12px 14px", borderRadius: "var(--radius-md)", background: "rgba(18,11,7,0.88)", border: "1px solid rgba(201,162,74,0.45)", color: "#f4ead8", fontFamily: "var(--font-body)", boxShadow: "0 8px 24px rgba(0,0,0,0.35)" }}>
@@ -292,7 +306,7 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
       </div>
       {weatherNote && <p style={{ margin: 0, padding: "8px 18px 0", fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>{weatherNote}</p>}
       <p style={{ margin: 0, padding: "8px 18px 12px", fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>
-        {hint ?? "Drag to turn all the way around, pinch or scroll to zoom. Tap a stack (or pick one above) to center on it."}
+        {hint ?? "Drag to turn all the way around, pinch or scroll to zoom. Point at a stack to see what it is; tap it (or pick one above) to center on it."}
       </p>
     </div>
   );
