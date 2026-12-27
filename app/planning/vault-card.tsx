@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import type { VaultPile } from "./vault-scene";
 import { assignSlots, centerSlot, moveTo } from "./vault-layout";
 import { getVaultLayout, saveVaultLayout } from "./planning-actions";
+import type { WeatherNow } from "@/app/api/weather/route";
 
 // The vault: a 3D office of what you own and owe. three.js loads in its own chunk after the
 // page, so the rest of the page isn't held up by it. Tapping a pile (or picking it from
@@ -34,6 +35,32 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
   highWater?: number | null; // highest net worth on record: matching it brings out the butler
 }) {
   const [focusId, setFocusId] = useState<string | null>(null);
+  // Live weather outside the windows. The location is asked for once (on tap), rounded to
+  // ~10 km, and remembered on this device.
+  const [weather, setWeather] = useState<WeatherNow | null>(null);
+  const [weatherNote, setWeatherNote] = useState<string | null>(null);
+  const loadWeather = (lat: number, lon: number) => {
+    fetch(`/api/weather?lat=${lat}&lon=${lon}`).then((r) => (r.ok ? r.json() : null)).then((w: WeatherNow | null) => { if (w) setWeather(w); }).catch(() => {});
+  };
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("bt-vault-weather-loc") ?? "null") as { lat: number; lon: number } | null;
+      if (saved) loadWeather(saved.lat, saved.lon);
+    } catch { /* no saved location */ }
+  }, []);
+  const askWeather = () => {
+    if (!navigator.geolocation) { setWeatherNote("This browser can't share a location."); return; }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const loc = { lat: Math.round(pos.coords.latitude * 10) / 10, lon: Math.round(pos.coords.longitude * 10) / 10 };
+        try { localStorage.setItem("bt-vault-weather-loc", JSON.stringify(loc)); } catch { /* ok */ }
+        setWeatherNote(null);
+        loadWeather(loc.lat, loc.lon);
+      },
+      () => setWeatherNote("Location wasn't shared, so the windows keep their usual sky."),
+      { maximumAge: 3_600_000, timeout: 10_000 },
+    );
+  };
   // Moments: the butler at an all-time high (once per visit), a shower of bills when the
   // total crossed a $25k mark since this device last opened the vault.
   const [celebrate] = useState(() => {
@@ -93,6 +120,16 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
           </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+        {weather ? (
+          <span title="Live weather outside the vault's windows" style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontFamily: "var(--font-body)", padding: "0 4px" }}>
+            {`${{ clear: "☀", clouds: "☁", fog: "🌫", rain: "🌧", snow: "❄", storm: "⛈" }[weather.condition]} ${weather.condition[0].toUpperCase()}${weather.condition.slice(1)}${weather.tempF != null ? ` · ${weather.tempF}°F` : ""}`}
+          </span>
+        ) : (
+          <button type="button" onClick={askWeather}
+            style={{ minHeight: "36px", padding: "0 12px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-subtle)", background: "var(--bg-elevated)", color: "var(--text-secondary)", fontFamily: "var(--font-body)", fontSize: "var(--text-xs)", fontWeight: 600, cursor: "pointer" }}>
+            Live weather
+          </button>
+        )}
         <button type="button" aria-pressed={arranging} onClick={() => { setArranging((a) => !a); setPicked(null); setFocusId(null); }}
           style={{ minHeight: "36px", padding: "0 12px", borderRadius: "var(--radius-sm)", border: `1px solid ${arranging ? "var(--brand-blue)" : "var(--border-subtle)"}`, background: arranging ? "rgba(14,165,160,0.14)" : "var(--bg-elevated)", color: arranging ? "var(--brand-blue)" : "var(--text-secondary)", fontFamily: "var(--font-body)", fontSize: "var(--text-xs)", fontWeight: 600, cursor: "pointer" }}>
           {arranging ? "Done arranging" : "Arrange"}
@@ -110,7 +147,7 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
       <div style={{ position: "relative", height: "min(460px, 64vh)", background: "var(--dark-panel)", touchAction: "none" }}>
         <VaultScene piles={piles} onSelect={tapPile} focusId={arranging ? picked : focusId}
           layout={layout} arranging={arranging} onSlotTap={tapSlot}
-          newHigh={celebrate.newHigh} milestone={celebrate.milestone}
+          newHigh={celebrate.newHigh} milestone={celebrate.milestone} weather={weather?.condition ?? null}
           isPrivate={isPrivate} tintByChange={tintByChange} />
         {arranging && (
           <div style={{ position: "absolute", left: "12px", top: "12px", right: "12px", padding: "10px 12px", borderRadius: "var(--radius-md)", background: "rgba(18,11,7,0.88)", border: "1px solid rgba(201,162,74,0.45)", color: "#f4ead8", fontFamily: "var(--font-body)", fontSize: "var(--text-xs)", display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
@@ -161,6 +198,7 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
           </div>
         )}
       </div>
+      {weatherNote && <p style={{ margin: 0, padding: "8px 18px 0", fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>{weatherNote}</p>}
       <p style={{ margin: 0, padding: "8px 18px 12px", fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>
         {hint ?? "Drag to turn all the way around, pinch or scroll to zoom. Tap a stack (or pick one above) to center on it."}
       </p>

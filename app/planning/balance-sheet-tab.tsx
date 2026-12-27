@@ -59,6 +59,9 @@ export default function BalanceSheetOS({
     ...portfolioAccounts.filter((pa) => pa.value > 0).map((pa) => ({ id: `portfolio:${pa.id}`, label: pa.name, value: pa.value, change: pctVsMonthAgo(pa.id, pa.value) })),
     ...balanceItems.filter((i) => i.value > 0).map((i) => ({
       id: i.id, label: i.label.replace(/\s*\(linked\)$/, ""), value: i.value, owed: i.is_liability, change: pctVsMonthAgo(i.id, i.value),
+      // what's owed: credit cards stand as a giant card, other debts are written in the ledger
+      kind: i.is_liability ? (i.category === "credit_card" ? "card" as const : "debt" as const) : undefined,
+      rate: accountRates[i.id] ?? null,
     })),
   ];
 

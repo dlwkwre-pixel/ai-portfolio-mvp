@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef,
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { ContactShadows, Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import OfficeRoom from "./vault-office";
+import OfficeRoom, { type WindowWeather } from "./vault-office";
 import { assignSlots, vaultGrid } from "./vault-layout";
 import { BillShower, Butler, FlutterBill, OfficeDog } from "./vault-life";
 
@@ -23,6 +23,8 @@ export type VaultPile = {
   owed?: boolean;
   change?: number | null;   // % change (month for accounts, since bought for positions), for the label
   dayChange?: number | null; // $ change today: piles that moved pulse and say so
+  kind?: "card" | "debt";    // owed: a credit card stands as a giant card; other debts go in the ledger
+  rate?: number | null;      // APR/APY %, printed on the card
 };
 
 const BUNDLE = { w: 0.34, h: 0.12, d: 0.17 };
@@ -126,31 +128,6 @@ function Pallet({ position, size }: { position: [number, number, number]; size: 
       ))}
     </group>
   );
-}
-
-// Oxblood leather with gold rules on the spine, for the debt ledgers.
-let ledgerMaterials: THREE.MeshStandardMaterial[] | null = null;
-function getLedgerMaterials(): THREE.MeshStandardMaterial[] {
-  if (ledgerMaterials) return ledgerMaterials;
-  const leather = (spine: boolean) => paint(256, 256, (c) => {
-    c.fillStyle = "#5a1a14"; c.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 900; i++) { c.fillStyle = `rgba(0,0,0,${0.05 + (i % 7) * 0.012})`; c.fillRect((i * 97) % 256, (i * 57) % 256, 2, 2); }
-    c.strokeStyle = "#c9a24a"; c.lineWidth = 4; c.strokeRect(14, 14, 228, 228);
-    if (spine) {
-      c.lineWidth = 3;
-      for (const y of [50, 62, 194, 206]) { c.beginPath(); c.moveTo(14, y); c.lineTo(242, y); c.stroke(); }
-      c.fillStyle = "#c9a24a"; c.font = "bold 30px Georgia, serif"; c.textAlign = "center"; c.fillText("LEDGER", 128, 140);
-    }
-  });
-  const side = new THREE.MeshStandardMaterial({ map: leather(false), roughness: 0.55 });
-  const spine = new THREE.MeshStandardMaterial({ map: leather(true), roughness: 0.55 });
-  const pages = new THREE.MeshStandardMaterial({ map: paint(256, 64, (c) => {
-    c.fillStyle = "#e9dfc4"; c.fillRect(0, 0, 256, 64);
-    for (let y = 0; y < 64; y += 2) { c.fillStyle = "rgba(90,70,40,0.18)"; c.fillRect(0, y, 256, 1); }
-  }), roughness: 0.9 });
-  // +x, -x, +y, -y, +z (spine toward the room), -z
-  ledgerMaterials = [pages, pages, side, side, spine, side];
-  return ledgerMaterials;
 }
 
 const billFace = (): THREE.Texture | null => getBillMaterials()[2]?.map ?? null;
@@ -339,24 +316,57 @@ function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, fullL
   );
 }
 
-function DebtCrates({ pile, count, position, onSelect, isPrivate, delay = 0, focused = false }: {
-  pile: VaultPile; count: number; position: [number, number, number]; onSelect: (p: VaultPile) => void; isPrivate: boolean; delay?: number; focused?: boolean;
+// A credit card balance as a giant card on an easel: balance and APR printed on it, and the
+// card itself shrinks as the balance comes down.
+function GiantCard({ pile, position, size, onSelect, isPrivate, delay = 0, focused = false }: {
+  pile: VaultPile; position: [number, number, number]; size: number; onSelect: (p: VaultPile) => void; isPrivate: boolean; delay?: number; focused?: boolean;
 }) {
   const { group, hovered, hoverProps } = useRiseAndHover(delay);
-  const [leather] = useState(getLedgerMaterials);
-  const crates = Array.from({ length: count }, (_, i) => [(i % 2) * 0.62, 0.29 + Math.floor(i / 4) * 0.58, Math.floor((i % 4) / 2) * 0.62] as [number, number, number]);
-  const top = 0.29 + Math.floor((count - 1) / 4) * 0.58 + 0.3;
-  const labelRef = useRegisterLabel(pile.id, [position[0] + 0.3, top + 0.45, position[2] + 0.3], () => (focused ? 3e12 : hovered ? 2e12 : pile.value));
+  const w = 1.7 * size, h = 1.07 * size;
+  const labelRef = useRegisterLabel(pile.id, [position[0], 0.5 + h + 0.35, position[2]], () => (focused ? 3e12 : hovered ? 2e12 : pile.value));
+  const face = useMemo(() => paint(512, 322, (c) => {
+    const g = c.createLinearGradient(0, 0, 512, 322);
+    g.addColorStop(0, "#1b1b1f"); g.addColorStop(0.55, "#34343a"); g.addColorStop(1, "#16161a");
+    c.fillStyle = g; c.beginPath(); c.roundRect(0, 0, 512, 322, 28); c.fill();
+    c.strokeStyle = "#c9a24a"; c.lineWidth = 4; c.beginPath(); c.roundRect(8, 8, 496, 306, 22); c.stroke();
+    // chip
+    const chip = c.createLinearGradient(48, 110, 118, 160); chip.addColorStop(0, "#e8cf8e"); chip.addColorStop(1, "#a8823a");
+    c.fillStyle = chip; c.beginPath(); c.roundRect(48, 108, 70, 54, 8); c.fill();
+    c.strokeStyle = "rgba(0,0,0,0.3)"; c.lineWidth = 2; c.beginPath(); c.moveTo(48, 135); c.lineTo(118, 135); c.moveTo(83, 108); c.lineTo(83, 162); c.stroke();
+    c.fillStyle = "#e9e4d8"; c.font = "bold 24px Arial, sans-serif";
+    const name = pile.label.replace(/\s*\*+\d+.*$/, "").replace(/\s*··\d+$/, "");
+    c.fillText(name.length > 26 ? `${name.slice(0, 25)}…` : name, 48, 64);
+    c.fillStyle = "#b9b3a6"; c.font = "18px Arial, sans-serif"; c.fillText("BALANCE OWED", 48, 214);
+    c.fillStyle = "#ffffff"; c.font = "bold 52px 'Courier New', monospace";
+    c.fillText(isPrivate ? "••••••" : `$${pile.value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 48, 268);
+    if (pile.rate != null && !isPrivate) { c.fillStyle = "#e8cf8e"; c.font = "bold 22px Arial, sans-serif"; c.fillText(`${pile.rate.toFixed(2)}% APR`, 48, 300); }
+    c.fillStyle = "#c0392b"; c.beginPath(); c.roundRect(370, 40, 104, 40, 8); c.fill();
+    c.fillStyle = "#fff"; c.font = "bold 22px Arial, sans-serif"; c.fillText("OWED", 389, 68);
+  }), [pile, isPrivate]);
   return (
     <group position={position}>
       <group ref={group} onClick={(e) => { e.stopPropagation(); onSelect(pile); }} {...hoverProps}>
-        {crates.map((p, i) => (
-          <mesh key={i} position={p} castShadow material={leather}>
-            <boxGeometry args={[0.56, 0.44, 0.56]} />
+        {/* easel */}
+        {[-0.45, 0.45].map((x) => (
+          <mesh key={x} position={[x * size, 0.75 * size, -0.12]} rotation={[0.18, 0, x > 0 ? -0.08 : 0.08]} castShadow>
+            <boxGeometry args={[0.06, 1.6 * size, 0.06]} /><meshStandardMaterial color="#3d2414" />
           </mesh>
         ))}
+        <mesh position={[0, 0.85 * size, -0.42]} rotation={[-0.35, 0, 0]}><boxGeometry args={[0.05, 1.6 * size, 0.05]} /><meshStandardMaterial color="#3d2414" /></mesh>
+        <mesh position={[0, 0.42, 0.02]}><boxGeometry args={[1.0 * size, 0.05, 0.16]} /><meshStandardMaterial color="#3d2414" /></mesh>
+        {/* the card, leaning back on the easel */}
+        <group position={[0, 0.45 + h / 2, 0]} rotation={[-0.18, 0, 0]}>
+          <mesh castShadow>
+            <boxGeometry args={[w, h, 0.03]} />
+            <meshStandardMaterial color="#1b1b1f" metalness={0.6} roughness={0.35} />
+          </mesh>
+          <mesh position={[0, 0, 0.016]}>
+            <planeGeometry args={[w, h]} />
+            <meshStandardMaterial map={face} metalness={0.3} roughness={0.4} transparent />
+          </mesh>
+        </group>
       </group>
-      <Html position={[0.3, top + 0.45, 0.3]} center zIndexRange={hovered || focused ? [40, 30] : [20, 0]}>
+      <Html position={[0, 0.5 + h + 0.35, 0]} center zIndexRange={hovered || focused ? [40, 30] : [20, 0]}>
         <PileLabel pile={pile} owed full active={hovered || focused} isPrivate={isPrivate} onSelect={onSelect} labelRef={labelRef} />
       </Html>
     </group>
@@ -403,7 +413,7 @@ function CameraRig({ target, distance }: { target: [number, number, number]; dis
   return null;
 }
 
-export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = false, focusId = null, layout = null, arranging = false, onSlotTap, newHigh = false, milestone = false }: {
+export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = false, focusId = null, layout = null, arranging = false, onSlotTap, newHigh = false, milestone = false, weather = null }: {
   piles: VaultPile[];
   onSelect: (p: VaultPile) => void;   // a pile (or its label) was tapped
   isPrivate: boolean;
@@ -414,6 +424,7 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
   onSlotTap?: (slot: number) => void;
   newHigh?: boolean;                  // net worth at an all-time high: the butler brings a bourbon
   milestone?: boolean;                // crossed a round number since last visit: bills rain down
+  weather?: WindowWeather | null;     // live weather outside the windows
 }) {
   const [registry] = useState(() => new Map<string, LabelEntry>());
   // Day or night outside, from the viewer's clock (windows, and how bright the room is).
@@ -432,7 +443,16 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
   const assetSpots = assets.map((a) => slotPos(slotIds.indexOf(a.id)));
   const debtZ = -2.6;
   const counts = assets.map((a) => Math.min(PER_PALLET * 4, Math.max(1, Math.round(a.value / unit))));
-  const debtSpots = debts.map((_, i) => [i * 1.8 - ((debts.length - 1) * 1.8) / 2 - 0.3, 0, debtZ] as [number, number, number]);
+  const cards = debts.filter((d) => d.kind === "card");
+  const debtSpots = debts.map((d) => {
+    const i = cards.indexOf(d);
+    return [i * 2.4 - ((cards.length - 1) * 2.4) / 2, 0, debtZ] as [number, number, number];
+  });
+  const biggestCard = Math.max(1, ...cards.map((c) => c.value));
+  const cardSize = (v: number) => 0.55 + 0.6 * Math.sqrt(v / biggestCard) * Math.min(1, biggestCard / 2500 + 0.4);
+  const roomW = Math.max(cols * cell + 8, 16);
+  const zBack = debtZ - 2.2;
+  const zFront = Math.max(rows * cell + 4, 8);
   // Where the camera looks: the whole money area, or the middle of the focused pile.
   const roomCenter: [number, number, number] = [0, 0.6, rows * cell / 2 - 1.5];
   const focusTarget = ((): [number, number, number] => {
@@ -443,13 +463,13 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
       return [assetSpots[ai][0] + sx / 2, 0.45, assetSpots[ai][2] + sz / 2];
     }
     const di = debts.findIndex((d) => d.id === focusId);
-    if (di >= 0) return [debtSpots[di][0] + 0.3, 0.4, debtSpots[di][2] + 0.3];
+    if (di >= 0) {
+      // a card on its easel, or the ledger on the desk for any other debt
+      return debts[di].kind === "card" ? [debtSpots[di][0], 1.0, debtSpots[di][2]] : [roomW / 2 - 1.9, 0.9, (zBack + zFront) / 2 + 0.5];
+    }
     return roomCenter;
   })();
-  // The office around the money: ledgers by the back wall, plenty of floor on every side.
-  const roomW = Math.max(cols * cell + 8, 16);
-  const zBack = debtZ - 2.2;
-  const zFront = Math.max(rows * cell + 4, 8);
+  // The office around the money: cards by the back wall, plenty of floor on every side.
 
   return (
     <Canvas shadows camera={{ position: [7, 7, 11], fov: 42 }} dpr={[1, 1.75]} onPointerMissed={() => { document.body.style.cursor = ""; }}>
@@ -458,14 +478,15 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
       <ambientLight intensity={0.22 + daylight * 0.18} color="#ffd9b0" />
       <hemisphereLight args={["#ffe2bd", "#1a0e07", 0.35 + daylight * 0.3]} />
       <directionalLight position={[6, 10, 8]} intensity={0.55} color="#ffd7a8" castShadow shadow-mapSize={[1024, 1024]} />
-      <OfficeRoom width={roomW} zBack={zBack} zFront={zFront} hour={hour}
+      <OfficeRoom width={roomW} zBack={zBack} zFront={zFront} hour={hour} weather={weather} isPrivate={isPrivate}
+        ledger={debts.map((d) => ({ label: d.label, value: d.value }))}
         rugCenter={[0, rows * cell / 2 - cell / 2]} rugSize={[Math.max(6, cols * cell + 1), Math.max(5, rows * cell + 1)]} />
       <ContactShadows position={[0, 0.012, (zBack + zFront) / 2]} scale={Math.max(roomW, zFront - zBack)} far={3} blur={2.4} opacity={0.6} resolution={512} color="#000000" />
       <LabelRegistry.Provider value={registry}>
-        {debts.map((d, i) => (
-          <DebtCrates key={d.id} pile={d} count={Math.min(12, Math.max(1, Math.round(d.value / unit / 6)))}
-            position={debtSpots[i]} onSelect={onSelect} isPrivate={isPrivate} delay={0.25 + (assets.length + i) * 0.09} focused={focusId === d.id} />
-        ))}
+        {debts.map((d, i) => d.kind === "card" ? (
+          <GiantCard key={d.id} pile={d} position={debtSpots[i]} size={cardSize(d.value)} onSelect={onSelect} isPrivate={isPrivate}
+            delay={0.25 + (assets.length + i) * 0.09} focused={focusId === d.id} />
+        ) : null)}
         {assets.map((a, i) => (
           <CashPile key={a.id} pile={a} count={counts[i]}
             position={assetSpots[i]} onSelect={onSelect} isPrivate={isPrivate} delay={0.15 + i * 0.09}

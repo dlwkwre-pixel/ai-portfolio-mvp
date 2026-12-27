@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 
@@ -412,6 +412,46 @@ function Bookcase({ position, rotationY = 0 }: { position: [number, number, numb
   );
 }
 
+// The red ledger, open on the desk: every debt written in by hand, with the total owed.
+function OpenLedger({ position, debts, isPrivate }: { position: [number, number, number]; debts: { label: string; value: number }[]; isPrivate: boolean }) {
+  const pages = useMemo(() => canvasTexture(768, 480, (c) => {
+    c.fillStyle = "#6b1a14"; c.fillRect(0, 0, 768, 480);
+    for (const x of [16, 392]) {
+      const g = c.createLinearGradient(x, 0, x + 360, 0);
+      g.addColorStop(0, "#efe3c4"); g.addColorStop(x === 16 ? 0.92 : 0.08, "#f6edd5"); g.addColorStop(1, "#e2d3ae");
+      c.fillStyle = g; c.fillRect(x, 16, 360, 448);
+      c.strokeStyle = "rgba(60,90,140,0.25)"; c.lineWidth = 1;
+      for (let y = 84; y < 450; y += 30) { c.beginPath(); c.moveTo(x + 14, y); c.lineTo(x + 346, y); c.stroke(); }
+      c.strokeStyle = "rgba(170,40,40,0.45)"; c.beginPath(); c.moveTo(x + 250, 30); c.lineTo(x + 250, 450); c.stroke();
+    }
+    c.fillStyle = "rgba(0,0,0,0.25)"; c.fillRect(376, 16, 16, 448);
+    c.fillStyle = "#2a2018"; c.font = "italic bold 30px Georgia, serif"; c.fillText("Debts owed", 36, 66);
+    c.font = "italic 22px Georgia, serif";
+    const money = (n: number) => (isPrivate ? "••••" : `$${n.toLocaleString(undefined, { maximumFractionDigits: 0 })}`);
+    const rows = debts.length ? debts : [{ label: "Nothing owed", value: 0 }];
+    rows.slice(0, 11).forEach((d, i) => {
+      const y = 108 + i * 30;
+      c.fillStyle = "#2a2018"; c.fillText(d.label.length > 18 ? `${d.label.slice(0, 17)}…` : d.label, 36, y);
+      if (debts.length) { c.fillStyle = "#8a1c14"; c.fillText(money(d.value), 286, y); }
+    });
+    c.font = "italic bold 30px Georgia, serif"; c.fillStyle = "#2a2018"; c.fillText("Total", 412, 66);
+    c.fillStyle = "#8a1c14"; c.font = "italic bold 44px Georgia, serif";
+    c.fillText(money(debts.reduce((s, d) => s + d.value, 0)), 412, 140);
+    c.fillStyle = "#2a2018"; c.font = "italic 20px Georgia, serif";
+    c.fillText(`${debts.length} account${debts.length === 1 ? "" : "s"}`, 412, 176);
+    c.strokeStyle = "#8a1c14"; c.lineWidth = 3; c.beginPath(); c.moveTo(412, 150); c.lineTo(740, 150); c.stroke();
+  }), [debts, isPrivate]);
+  return (
+    <group position={position}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} castShadow receiveShadow>
+        <planeGeometry args={[0.72, 0.45]} />
+        <meshStandardMaterial map={pages} roughness={0.85} />
+      </mesh>
+      <mesh position={[0.15, 0.006, 0.08]} rotation={[0, 0.4, Math.PI / 2]}><cylinderGeometry args={[0.008, 0.008, 0.16, 8]} /><meshStandardMaterial color="#1a1a1a" metalness={0.5} roughness={0.3} /></mesh>
+    </group>
+  );
+}
+
 // A cup of coffee on the desk, still steaming.
 function CoffeeCup({ position }: { position: [number, number, number] }) {
   const points = useRef<THREE.Points>(null);
@@ -523,13 +563,81 @@ function Painting({ position, rotationY = 0, size = [1.6, 1.1], kind = "landscap
 }
 
 // Tall window: moonlight through the panes, velvet curtains drawn back.
+export type WindowWeather = "clear" | "clouds" | "fog" | "rain" | "snow" | "storm";
+
+// Raindrops running down the glass.
+function RainOnGlass({ heavy }: { heavy: boolean }) {
+  const group = useRef<THREE.Group>(null);
+  const N = heavy ? 34 : 20;
+  const [drops] = useState(() => Array.from({ length: N }, (_, i) => {
+    const r = (k: number) => { const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
+    return { x: (r(1) - 0.5) * 1.2, y0: r(2), speed: 0.35 + r(3) * 0.7, len: 0.05 + r(4) * 0.08 };
+  }));
+  useFrame((s) => {
+    if (!group.current) return;
+    const t = s.clock.elapsedTime;
+    group.current.children.forEach((m, i) => {
+      const d = drops[i];
+      const y = 1 - ((d.y0 + t * d.speed * 0.4) % 1); // top → bottom of the pane, looping
+      m.position.set(d.x + Math.sin(t * 2 + i) * 0.004, 1.15 + y * 2.5, 0.01);
+    });
+  });
+  return (
+    <group ref={group}>
+      {drops.map((d, i) => (
+        <mesh key={i}><planeGeometry args={[0.008, d.len]} /><meshBasicMaterial color="#cfe2ff" transparent opacity={0.55} depthWrite={false} /></mesh>
+      ))}
+    </group>
+  );
+}
+
+// Snow falling past the window.
+function SnowOutside() {
+  const points = useRef<THREE.Points>(null);
+  const N = 60;
+  const [start] = useState(() => {
+    const a = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) { const v = Math.sin(i * 12.9898) * 43758.5453; a[i * 3] = ((v - Math.floor(v)) - 0.5) * 1.2; a[i * 3 + 1] = 1.1 + ((i * 37) % 100) / 100 * 2.6; a[i * 3 + 2] = -0.01; }
+    return a;
+  });
+  useFrame((s) => {
+    if (!points.current) return;
+    const attr = points.current.geometry.attributes.position as THREE.BufferAttribute;
+    const arr = attr.array as Float32Array;
+    const t = s.clock.elapsedTime;
+    for (let i = 0; i < N; i++) {
+      arr[i * 3] = start[i * 3] + Math.sin(t * 0.8 + i) * 0.05;
+      arr[i * 3 + 1] = 1.1 + ((start[i * 3 + 1] - 1.1 - t * (0.15 + (i % 5) * 0.03)) % 2.6 + 2.6) % 2.6;
+    }
+    attr.needsUpdate = true;
+  });
+  return (
+    <points ref={points}>
+      <bufferGeometry><bufferAttribute attach="attributes-position" args={[Float32Array.from(start), 3]} /></bufferGeometry>
+      <pointsMaterial size={0.035} color="#ffffff" transparent opacity={0.9} depthWrite={false} sizeAttenuation />
+    </points>
+  );
+}
+
 // Day, dusk or night outside, from the viewer's clock.
 function skyFor(hour: number): "day" | "dusk" | "night" {
   return hour >= 7 && hour < 17.5 ? "day" : (hour >= 17.5 && hour < 19.5) || (hour >= 5.5 && hour < 7) ? "dusk" : "night";
 }
 
-function TallWindow({ position, rotationY = 0, hour = 21 }: { position: [number, number, number]; rotationY?: number; hour?: number }) {
+function TallWindow({ position, rotationY = 0, hour = 21, weather = null }: { position: [number, number, number]; rotationY?: number; hour?: number; weather?: WindowWeather | null }) {
   const sky = skyFor(hour);
+  const wet = weather === "rain" || weather === "storm";
+  const flash = useRef<THREE.MeshBasicMaterial>(null);
+  const windowLight = useRef<THREE.PointLight>(null);
+  // Thunderstorm: every so often the window flashes white and lights up the room.
+  useFrame((st) => {
+    if (weather !== "storm" || !flash.current || !windowLight.current) return;
+    const t = st.clock.elapsedTime;
+    const phase = t % 11;
+    const on = (phase > 10.2 && phase < 10.32) || (phase > 10.45 && phase < 10.52);
+    flash.current.opacity = on ? 0.85 : 0;
+    windowLight.current.intensity = on ? 18 : 1.2;
+  });
   const [night] = useState(() => canvasTexture(128, 256, (c) => {
     const stops = sky === "day" ? ["#5f9bd8", "#bfe0f5"] : sky === "dusk" ? ["#3a2a5a", "#f08a4b"] : ["#0c1630", "#24365e"];
     const g = c.createLinearGradient(0, 0, 0, 256); g.addColorStop(0, stops[0]); g.addColorStop(1, stops[1]);
@@ -557,6 +665,18 @@ function TallWindow({ position, rotationY = 0, hour = 21 }: { position: [number,
   return (
     <group position={position} rotation={[0, rotationY, 0]}>
       <mesh position={[0, 2.4, -0.02]}><planeGeometry args={[1.3, 2.6]} /><meshBasicMaterial map={night} /></mesh>
+      {/* the weather outside, over the sky */}
+      {weather && weather !== "clear" && (
+        <mesh position={[0, 2.4, -0.015]}>
+          <planeGeometry args={[1.3, 2.6]} />
+          <meshBasicMaterial transparent depthWrite={false}
+            color={weather === "fog" ? "#c9ced3" : weather === "snow" ? "#dfe5ea" : "#55606b"}
+            opacity={weather === "fog" ? 0.7 : weather === "clouds" ? 0.35 : weather === "snow" ? 0.4 : 0.5} />
+        </mesh>
+      )}
+      {weather === "snow" && <SnowOutside />}
+      {wet && <RainOnGlass heavy={weather === "storm"} />}
+      {weather === "storm" && <mesh position={[0, 2.4, -0.01]}><planeGeometry args={[1.3, 2.6]} /><meshBasicMaterial ref={flash} color="#f2f6ff" transparent opacity={0} depthWrite={false} /></mesh>}
       {[-0.65, 0.65].map((x) => <mesh key={x} position={[x, 2.4, 0.02]}><boxGeometry args={[0.08, 2.7, 0.1]} /><meshStandardMaterial color={WOOD.trim} /></mesh>)}
       {[1.1, 2.4, 3.7].map((y) => <mesh key={y} position={[0, y, 0.02]}><boxGeometry args={[1.38, 0.07, 0.1]} /><meshStandardMaterial color={WOOD.trim} /></mesh>)}
       <mesh position={[0, 2.4, 0.02]}><boxGeometry args={[0.05, 2.6, 0.08]} /><meshStandardMaterial color={WOOD.trim} /></mesh>
@@ -569,7 +689,7 @@ function TallWindow({ position, rotationY = 0, hour = 21 }: { position: [number,
         )))}
       </group>
       <mesh position={[0, 0.85, 0.12]}><boxGeometry args={[1.5, 0.08, 0.3]} /><meshStandardMaterial color={WOOD.light} /></mesh>
-      <pointLight position={[0, 2.4, 0.8]} intensity={sky === "day" ? 5 : sky === "dusk" ? 2.5 : 1.6} distance={sky === "day" ? 7 : 4}
+      <pointLight ref={windowLight} position={[0, 2.4, 0.8]} intensity={(sky === "day" ? 5 : sky === "dusk" ? 2.5 : 1.6) * (weather && weather !== "clear" ? 0.6 : 1)} distance={sky === "day" ? 7 : 4}
         color={sky === "day" ? "#fff6e4" : sky === "dusk" ? "#ffb07a" : "#8fb0ff"} />
     </group>
   );
@@ -619,7 +739,7 @@ function Globe({ position }: { position: [number, number, number] }) {
 }
 
 // A partners desk: green leather top, drawers, a lamp, papers and a fountain pen.
-function Desk({ position, rotationY = 0 }: { position: [number, number, number]; rotationY?: number }) {
+function Desk({ position, rotationY = 0, ledger = [], isPrivate = false }: { position: [number, number, number]; rotationY?: number; ledger?: { label: string; value: number }[]; isPrivate?: boolean }) {
   return (
     <group position={position} rotation={[0, rotationY, 0]}>
       <mesh position={[0, 0.78, 0]} castShadow receiveShadow><boxGeometry args={[2.2, 0.08, 1.1]} /><meshStandardMaterial color={WOOD.mid} roughness={0.45} /></mesh>
@@ -642,6 +762,7 @@ function Desk({ position, rotationY = 0 }: { position: [number, number, number];
       <mesh position={[-0.7, 0.87, -0.3]}><cylinderGeometry args={[0.06, 0.07, 0.1, 16]} /><meshStandardMaterial color={WOOD.brass} metalness={0.7} roughness={0.3} /></mesh>
       <BankersLamp position={[0.75, 0.82, -0.32]} />
       <CoffeeCup position={[-0.45, 0.82, 0.25]} />
+      <OpenLedger position={[0.05, 0.83, 0.02]} debts={ledger} isPrivate={isPrivate} />
       {/* desk chair */}
       <group position={[0, 0, -0.95]}>
         <mesh position={[0, 0.5, 0]} castShadow><boxGeometry args={[0.65, 0.12, 0.6]} /><meshStandardMaterial color="#4a1410" roughness={0.55} /></mesh>
@@ -807,8 +928,11 @@ function Moth({ around }: { around: [number, number, number] }) {
 }
 
 // Four paneled walls (each steps aside when the camera is behind it) and the floor.
-export default function OfficeRoom({ width, zBack, zFront, rugCenter, rugSize, hour = 21 }: {
+export default function OfficeRoom({ width, zBack, zFront, rugCenter, rugSize, hour = 21, weather = null, ledger = [], isPrivate = false }: {
   width: number; zBack: number; zFront: number; rugCenter: [number, number]; rugSize: [number, number]; hour?: number;
+  weather?: WindowWeather | null;
+  ledger?: { label: string; value: number }[];  // every debt, written in the ledger open on the desk
+  isPrivate?: boolean;
 }) {
   const depth = zFront - zBack;
   const xLeft = -width / 2, xRight = width / 2, zMid = (zBack + zFront) / 2;
@@ -857,8 +981,8 @@ export default function OfficeRoom({ width, zBack, zFront, rugCenter, rugSize, h
       {/* right wall: tall windows, a landscape between them */}
       <Cutaway point={[xRight, 0, 0]} inward={[-1, 0, 0]}>
         <group position={[xRight, 0, zMid]} rotation={[0, -Math.PI / 2, 0]}>{wall(depth, sidePanels)}</group>
-        <TallWindow position={[xRight - 0.1, 0, zBack + depth * 0.3]} rotationY={-Math.PI / 2} hour={hour} />
-        <TallWindow position={[xRight - 0.1, 0, zBack + depth * 0.72]} rotationY={-Math.PI / 2} hour={hour} />
+        <TallWindow position={[xRight - 0.1, 0, zBack + depth * 0.3]} rotationY={-Math.PI / 2} hour={hour} weather={weather} />
+        <TallWindow position={[xRight - 0.1, 0, zBack + depth * 0.72]} rotationY={-Math.PI / 2} hour={hour} weather={weather} />
         <Painting position={[xRight - 0.1, 3.2, zBack + depth * 0.51]} rotationY={-Math.PI / 2} />
       </Cutaway>
 
@@ -870,7 +994,7 @@ export default function OfficeRoom({ width, zBack, zFront, rugCenter, rugSize, h
       </Cutaway>
 
       {/* furniture, clear of the money in the middle */}
-      <Desk position={[xRight - 1.9, 0, zMid + 0.5]} rotationY={-Math.PI / 2} />
+      <Desk position={[xRight - 1.9, 0, zMid + 0.5]} rotationY={-Math.PI / 2} ledger={ledger} isPrivate={isPrivate} />
       <Globe position={[xRight - 1.5, 0, zBack + 2.2]} />
       <Plant position={[xRight - 0.7, 0, zFront - 0.7]} />
       <Plant position={[xLeft + 0.7, 0, zBack + 3.2]} />
