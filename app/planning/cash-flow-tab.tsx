@@ -36,6 +36,7 @@ import BankSyncNote, { type BankLinkInfo } from "./bank-sync-note";
 import BudgetSuggestions, { type BudgetSuggestion } from "./budget-suggestions";
 import NeedsAttention, { type AttentionItem } from "./needs-attention";
 import CashForecast60, { type CashEvent } from "./cash-forecast-60";
+import MerchantRulesCard from "./merchant-rules-card";
 import AddTransactionForm from "./add-transaction-form";
 import { deleteImportBatch, updateTransactionBucket, deleteTransaction } from "./planning-actions";
 import TransactionImportPanel, { type ImportSavedSummary } from "./transaction-import-panel";
@@ -2749,6 +2750,7 @@ export default function CashFlowOS({
 
       <CfSectionTitle title="Edit my plan" hint="Your expected income and budget. These repeat every month. Changing them never changes what you actually earned or spent." />
       <BudgetSuggestions suggestions={budgetSuggestions} isPrivate={isPrivate} />
+      <MerchantRulesCard buckets={cashFlowItems.map((i) => ({ id: i.id, label: i.label, type: i.type }))} />
       <div className="cfo-zone" style={{ background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-lg)", padding: "18px 20px", marginBottom: "10px" }}>
           <div style={{ fontSize: "10px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.07em", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", margin: "4px 0 6px" }}>
             Income sources

@@ -1866,3 +1866,38 @@ export async function markBillNotCharged(itemId: string, year: number, month: nu
   revalidatePath("/planning");
   return {};
 }
+
+// ── Auto-sort rules: "always put this merchant in that bucket" ──
+export type MerchantRule = { id: string; merchant: string; itemId: string; updatedAt: string | null };
+export async function listMerchantRules(): Promise<{ rules: MerchantRule[]; error?: string }> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { rules: [], error: "Not authenticated." };
+  const { data, error } = await supabase.from("cash_flow_merchant_rules")
+    .select("id, merchant_key, cash_flow_item_id, updated_at").eq("user_id", user.id).order("merchant_key");
+  if (error) return { rules: [], error: error.message };
+  return { rules: (data ?? []).map((r) => ({ id: r.id, merchant: r.merchant_key, itemId: r.cash_flow_item_id, updatedAt: r.updated_at })) };
+}
+
+export async function updateMerchantRule(id: string, itemId: string): Promise<{ error?: string }> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Not authenticated." };
+  const { data: item } = await supabase.from("cash_flow_items").select("id").eq("id", itemId).eq("user_id", user.id).maybeSingle();
+  if (!item) return { error: "That budget item no longer exists." };
+  const { error } = await supabase.from("cash_flow_merchant_rules")
+    .update({ cash_flow_item_id: itemId, updated_at: new Date().toISOString() }).eq("id", id).eq("user_id", user.id);
+  if (error) return { error: error.message };
+  revalidatePath("/planning");
+  return {};
+}
+
+export async function deleteMerchantRule(id: string): Promise<{ error?: string }> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Not authenticated." };
+  const { error } = await supabase.from("cash_flow_merchant_rules").delete().eq("id", id).eq("user_id", user.id);
+  if (error) return { error: error.message };
+  revalidatePath("/planning");
+  return {};
+}
