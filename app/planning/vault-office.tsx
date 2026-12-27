@@ -465,6 +465,13 @@ function TallWindow({ position, rotationY = 0 }: { position: [number, number, nu
     for (let i = 0; i < 40; i++) { c.fillStyle = "rgba(255,255,255,0.7)"; c.fillRect((i * 53) % 128, (i * 31) % 150, 1.5, 1.5); }
   }));
   const folds = Array.from({ length: 5 }, (_, i) => i);
+  const curtains = useRef<THREE.Group>(null);
+  const [still] = useState(prefersReducedMotion);
+  useFrame((s) => {
+    if (!curtains.current || still) return;
+    const t = s.clock.elapsedTime;
+    curtains.current.children.forEach((m, i) => { m.rotation.z = Math.sin(t * 0.6 + i * 0.5) * 0.015; m.rotation.x = Math.sin(t * 0.45 + i) * 0.01; });
+  });
   return (
     <group position={position} rotation={[0, rotationY, 0]}>
       <mesh position={[0, 2.4, -0.02]}><planeGeometry args={[1.3, 2.6]} /><meshBasicMaterial map={night} /></mesh>
@@ -472,11 +479,13 @@ function TallWindow({ position, rotationY = 0 }: { position: [number, number, nu
       {[1.1, 2.4, 3.7].map((y) => <mesh key={y} position={[0, y, 0.02]}><boxGeometry args={[1.38, 0.07, 0.1]} /><meshStandardMaterial color={WOOD.trim} /></mesh>)}
       <mesh position={[0, 2.4, 0.02]}><boxGeometry args={[0.05, 2.6, 0.08]} /><meshStandardMaterial color={WOOD.trim} /></mesh>
       <mesh position={[0, 4.0, 0.16]}><cylinderGeometry args={[0.035, 0.035, 2.4, 10]} /><meshStandardMaterial color={WOOD.brass} metalness={0.7} roughness={0.3} /></mesh>
-      {[-1, 1].map((side) => folds.map((f) => (
-        <mesh key={`${side}${f}`} position={[side * (0.78 + f * 0.07), 2.2, 0.16 + (f % 2) * 0.04]}>
-          <cylinderGeometry args={[0.06, 0.09, 3.6, 8]} /><meshStandardMaterial color="#5a1018" roughness={0.85} />
-        </mesh>
-      )))}
+      <group ref={curtains}>
+        {[-1, 1].map((side) => folds.map((f) => (
+          <mesh key={`${side}${f}`} position={[side * (0.78 + f * 0.07), 2.2, 0.16 + (f % 2) * 0.04]}>
+            <cylinderGeometry args={[0.06, 0.09, 3.6, 8]} /><meshStandardMaterial color="#5a1018" roughness={0.85} />
+          </mesh>
+        )))}
+      </group>
       <mesh position={[0, 0.85, 0.12]}><boxGeometry args={[1.5, 0.08, 0.3]} /><meshStandardMaterial color={WOOD.light} /></mesh>
       <pointLight position={[0, 2.4, 0.8]} intensity={1.6} distance={4} color="#8fb0ff" />
     </group>
@@ -590,6 +599,129 @@ function Sideboard({ position, rotationY = 0 }: { position: [number, number, num
   );
 }
 
+// ── Things that move on their own ────────────────────────────────────────────
+
+// The office cat: walks laps around the edge of the room (clear of the money and the
+// furniture), and every so often stops by the fire to curl up for a nap.
+function OfficeCat({ loop, napSpot }: { loop: [number, number][]; napSpot: [number, number] }) {
+  const cat = useRef<THREE.Group>(null);
+  const legs = useRef<(THREE.Mesh | null)[]>([]);
+  const tail = useRef<THREE.Group>(null);
+  const [still] = useState(prefersReducedMotion);
+  const st = useRef({ x: loop[0][0], z: loop[0][1], target: 1, napping: 0, heading: 0, napNext: 2 });
+  useFrame((s, dt) => {
+    const g = cat.current;
+    if (!g) return;
+    const t = s.clock.elapsedTime;
+    const c = st.current;
+    if (still) { g.position.set(napSpot[0], 0, napSpot[1]); return; }
+    if (tail.current) tail.current.rotation.z = 0.6 + Math.sin(t * (c.napping > 0 ? 0.8 : 2.4)) * 0.35;
+    if (c.napping > 0) {
+      c.napping -= dt;
+      g.scale.y += (0.62 - g.scale.y) * 0.08; // curled up, lower
+      legs.current.forEach((l) => { if (l) l.rotation.x = 0; });
+      return;
+    }
+    g.scale.y += (1 - g.scale.y) * 0.08;
+    const goal = c.target === -1 ? napSpot : loop[c.target];
+    const dx = goal[0] - c.x, dz = goal[1] - c.z, d = Math.hypot(dx, dz);
+    if (d < 0.05) {
+      if (c.target === -1) { c.napping = 9 + (Math.sin(t) + 1) * 5; c.target = 0; }
+      else {
+        c.target = (c.target + 1) % loop.length;
+        if (--c.napNext <= 0) { c.target = -1; c.napNext = 3; } // a nap every few corners
+      }
+      return;
+    }
+    const speed = 0.55 * dt;
+    c.x += (dx / d) * Math.min(speed, d); c.z += (dz / d) * Math.min(speed, d);
+    const want = Math.atan2(dx, dz);
+    let diff = want - c.heading; while (diff > Math.PI) diff -= Math.PI * 2; while (diff < -Math.PI) diff += Math.PI * 2;
+    c.heading += diff * 0.12;
+    g.position.set(c.x, Math.abs(Math.sin(t * 9)) * 0.015, c.z);
+    g.rotation.y = c.heading;
+    legs.current.forEach((l, i) => { if (l) l.rotation.x = Math.sin(t * 9 + (i % 2 ? Math.PI : 0) + (i > 1 ? Math.PI : 0)) * 0.5; });
+  });
+  const fur = { color: "#2b2420", roughness: 0.9 };
+  return (
+    <group ref={cat} position={[loop[0][0], 0, loop[0][1]]}>
+      <mesh position={[0, 0.2, 0]} scale={[0.16, 0.13, 0.3]} castShadow><sphereGeometry args={[1, 16, 12]} /><meshStandardMaterial {...fur} /></mesh>
+      <group position={[0, 0.3, 0.27]}>
+        <mesh castShadow><sphereGeometry args={[0.1, 16, 12]} /><meshStandardMaterial {...fur} /></mesh>
+        {[-0.055, 0.055].map((x) => <mesh key={x} position={[x, 0.09, -0.01]}><coneGeometry args={[0.035, 0.07, 4]} /><meshStandardMaterial {...fur} /></mesh>)}
+        {[-0.04, 0.04].map((x) => <mesh key={x} position={[x, 0.015, 0.088]}><sphereGeometry args={[0.014, 8, 8]} /><meshBasicMaterial color="#d9c24a" /></mesh>)}
+      </group>
+      {[[-0.08, 0.17], [0.08, 0.17], [-0.08, -0.17], [0.08, -0.17]].map(([x, z], i) => (
+        <mesh key={i} ref={(el) => { legs.current[i] = el; }} position={[x, 0.08, z]}><cylinderGeometry args={[0.025, 0.022, 0.16, 6]} /><meshStandardMaterial {...fur} /></mesh>
+      ))}
+      <group ref={tail} position={[0, 0.24, -0.28]} rotation={[-0.9, 0, 0.6]}>
+        <mesh position={[0, 0.14, 0]}><cylinderGeometry args={[0.02, 0.03, 0.3, 6]} /><meshStandardMaterial {...fur} /></mesh>
+      </group>
+    </group>
+  );
+}
+
+// Dust motes drifting through the lamplight.
+function DustMotes({ center, size }: { center: [number, number, number]; size: [number, number, number] }) {
+  const points = useRef<THREE.Points>(null);
+  const N = 140;
+  const [still] = useState(prefersReducedMotion);
+  const [base] = useState(() => {
+    const a = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) {
+      const r1 = Math.sin(i * 12.9898) * 43758.5453, r2 = Math.sin(i * 78.233) * 12345.678, r3 = Math.sin(i * 39.425) * 24634.633;
+      a[i * 3] = center[0] + ((r1 - Math.floor(r1)) - 0.5) * size[0];
+      a[i * 3 + 1] = 0.4 + (r2 - Math.floor(r2)) * size[1];
+      a[i * 3 + 2] = center[2] + ((r3 - Math.floor(r3)) - 0.5) * size[2];
+    }
+    return a;
+  });
+  const [start] = useState(() => Float32Array.from(base));
+  useFrame((s) => {
+    if (!points.current || still) return;
+    const attr = points.current.geometry.attributes.position as THREE.BufferAttribute;
+    const arr = attr.array as Float32Array;
+    const t = s.clock.elapsedTime * 0.15;
+    for (let i = 0; i < N; i++) {
+      arr[i * 3] = base[i * 3] + Math.sin(t + i) * 0.4;
+      arr[i * 3 + 1] = base[i * 3 + 1] + Math.sin(t * 0.7 + i * 1.3) * 0.3;
+      arr[i * 3 + 2] = base[i * 3 + 2] + Math.cos(t * 0.8 + i * 0.7) * 0.4;
+    }
+    attr.needsUpdate = true;
+  });
+  return (
+    <points ref={points}>
+      <bufferGeometry><bufferAttribute attach="attributes-position" args={[start, 3]} /></bufferGeometry>
+      <pointsMaterial size={0.025} color="#ffe3b0" transparent opacity={0.55} depthWrite={false} blending={THREE.AdditiveBlending} sizeAttenuation />
+    </points>
+  );
+}
+
+// A moth that can't leave the banker's lamp alone.
+function Moth({ around }: { around: [number, number, number] }) {
+  const moth = useRef<THREE.Group>(null);
+  const wings = useRef<THREE.Group>(null);
+  const [still] = useState(prefersReducedMotion);
+  useFrame((s) => {
+    if (!moth.current || still) return;
+    const t = s.clock.elapsedTime;
+    moth.current.position.set(
+      around[0] + Math.cos(t * 1.7) * 0.22 + Math.sin(t * 5.1) * 0.04,
+      around[1] + 0.08 + Math.sin(t * 2.3) * 0.08,
+      around[2] + Math.sin(t * 1.7) * 0.22 + Math.cos(t * 4.3) * 0.04,
+    );
+    moth.current.rotation.y = -t * 1.7;
+    if (wings.current) wings.current.scale.x = 0.4 + Math.abs(Math.sin(t * 28)) * 0.6;
+  });
+  return (
+    <group ref={moth} position={around}>
+      <group ref={wings}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]}><circleGeometry args={[0.03, 3]} /><meshStandardMaterial color="#8a7a62" side={THREE.DoubleSide} /></mesh>
+      </group>
+    </group>
+  );
+}
+
 // Four paneled walls (each steps aside when the camera is behind it) and the floor.
 export default function OfficeRoom({ width, zBack, zFront, rugCenter, rugSize }: {
   width: number; zBack: number; zFront: number; rugCenter: [number, number]; rugSize: [number, number];
@@ -661,6 +793,13 @@ export default function OfficeRoom({ width, zBack, zFront, rugCenter, rugSize }:
       <Armchair position={[xLeft + 1.6, 0, zFront - 1.6]} rotation={Math.PI * 0.75} />
       <SideTableWithCigars position={[xLeft + 2.8, 0, zFront - 1.2]} />
       <BankersLamp position={[xLeft + 2.55, 0.65, zFront - 1.45]} />
+
+      {/* life in the room */}
+      <OfficeCat
+        loop={[[xLeft + 2.0, zBack + 1.0], [xRight - 3.0, zBack + 1.0], [xRight - 3.0, zFront - 2.4], [xLeft + 2.0, zFront - 2.4]]}
+        napSpot={[xLeft + 1.5, zBack + depth * 0.45]} />
+      <DustMotes center={[0, 0, zMid]} size={[width - 2, 3.4, depth - 2]} />
+      <Moth around={[xLeft + 2.55, 1.05, zFront - 1.45]} />
     </group>
   );
 }
