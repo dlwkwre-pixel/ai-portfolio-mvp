@@ -385,9 +385,10 @@ function Fireplace({ position }: { position: [number, number, number] }) {
 }
 
 // Floor-to-ceiling books: spines in leather tones with gold bands, a few leaning.
-function Bookcase({ position, rotationY = 0 }: { position: [number, number, number]; rotationY?: number }) {
+function Bookcase({ position, rotationY = 0, perShelf = 13 }: { position: [number, number, number]; rotationY?: number; perShelf?: number }) {
   const spines = ["#5a1a14", "#1f3a2a", "#2b2f4a", "#6b4a20", "#3a1f2e", "#7a6040", "#203040"];
-  const shelves = 5, perShelf = 13;
+  const shelves = 5;
+  const gap = 1.97 / perShelf;
   return (
     <group position={position} rotation={[0, rotationY, 0]}>
       <mesh position={[0, 2.1, -0.18]}><boxGeometry args={[2.2, 4.2, 0.06]} /><meshStandardMaterial color={WOOD.trim} /></mesh>
@@ -401,7 +402,7 @@ function Bookcase({ position, rotationY = 0 }: { position: [number, number, numb
           const w = 0.11 + ((i * 3 + k) % 3) * 0.025;
           const lean = i === perShelf - 1 ? -0.18 : 0;
           return (
-            <group key={`${k}-${i}`} position={[-0.98 + i * 0.152, 0.13 + k * 0.8 + h / 2, 0.02]} rotation={[0, 0, lean]}>
+            <group key={`${k}-${i}`} position={[-0.98 + i * gap, 0.13 + k * 0.8 + h / 2, 0.02]} rotation={[0, 0, lean]}>
               <mesh castShadow><boxGeometry args={[w, h, 0.3]} /><meshStandardMaterial color={spines[(i + k * 3) % spines.length]} roughness={0.7} /></mesh>
               <mesh position={[0, h * 0.3, 0.151]}><planeGeometry args={[w * 0.8, 0.02]} /><meshStandardMaterial color={WOOD.brass} metalness={0.6} roughness={0.4} /></mesh>
               <mesh position={[0, -h * 0.3, 0.151]}><planeGeometry args={[w * 0.8, 0.02]} /><meshStandardMaterial color={WOOD.brass} metalness={0.6} roughness={0.4} /></mesh>
@@ -928,11 +929,12 @@ function Moth({ around }: { around: [number, number, number] }) {
 }
 
 // Four paneled walls (each steps aside when the camera is behind it) and the floor.
-export default function OfficeRoom({ width, zBack, zFront, rugCenter, rugSize, hour = 21, weather = null, ledger = [], isPrivate = false }: {
+export default function OfficeRoom({ width, zBack, zFront, rugCenter, rugSize, hour = 21, weather = null, ledger = [], isPrivate = false, lowPower = false }: {
   width: number; zBack: number; zFront: number; rugCenter: [number, number]; rugSize: [number, number]; hour?: number;
   weather?: WindowWeather | null;
   ledger?: { label: string; value: number }[];  // every debt, written in the ledger open on the desk
   isPrivate?: boolean;
+  lowPower?: boolean;   // phones: skip the dust and thin out the books and sparks
 }) {
   const depth = zFront - zBack;
   const xLeft = -width / 2, xRight = width / 2, zMid = (zBack + zFront) / 2;
@@ -972,7 +974,7 @@ export default function OfficeRoom({ width, zBack, zFront, rugCenter, rugSize, h
       {/* left wall: bookcase, fireplace with a painting above, sconce */}
       <Cutaway point={[xLeft, 0, 0]} inward={[1, 0, 0]}>
         <group position={[xLeft, 0, zMid]} rotation={[0, Math.PI / 2, 0]}>{wall(depth, sidePanels)}</group>
-        <Bookcase position={[xLeft + 0.32, 0, zBack + 1.6]} rotationY={Math.PI / 2} />
+        <Bookcase position={[xLeft + 0.32, 0, zBack + 1.6]} rotationY={Math.PI / 2} perShelf={lowPower ? 7 : 13} />
         <Fireplace position={[xLeft + 0.25, 0, zBack + depth * 0.45]} />
         <Painting position={[xLeft + 0.1, 3.4, zBack + depth * 0.45]} rotationY={Math.PI / 2} kind="hunt" />
         <Sconce position={[xLeft + 0.1, 3.2, zBack + depth * 0.72]} rotationY={Math.PI / 2} />
@@ -1006,7 +1008,7 @@ export default function OfficeRoom({ width, zBack, zFront, rugCenter, rugSize, h
       <OfficeCat
         loop={[[xLeft + 2.0, zBack + 1.0], [xRight - 3.0, zBack + 1.0], [xRight - 3.0, zFront - 2.4], [xLeft + 2.0, zFront - 2.4]]}
         napSpot={[xLeft + 1.5, zBack + depth * 0.45]} />
-      <DustMotes center={[0, 0, zMid]} size={[width - 2, 3.4, depth - 2]} />
+      {!lowPower && <DustMotes center={[0, 0, zMid]} size={[width - 2, 3.4, depth - 2]} />}
       <Moth around={[xLeft + 2.55, 1.05, zFront - 1.45]} />
     </group>
   );

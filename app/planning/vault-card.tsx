@@ -144,7 +144,8 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
         </label>
         </div>
       </div>
-      <div style={{ position: "relative", height: "min(460px, 64vh)", background: "var(--dark-panel)", touchAction: "none" }}>
+      {/* taller on phones held upright, so the room isn't a thin strip */}
+      <div style={{ position: "relative", height: "clamp(340px, 62vh, 560px)", background: "var(--dark-panel)", touchAction: "none" }}>
         <VaultScene piles={piles} onSelect={tapPile} focusId={arranging ? picked : focusId}
           layout={layout} arranging={arranging} onSlotTap={tapSlot}
           newHigh={celebrate.newHigh} milestone={celebrate.milestone} weather={weather?.condition ?? null}

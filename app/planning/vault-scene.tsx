@@ -394,21 +394,24 @@ function SlotMarker({ position, empty, onTap }: { position: [number, number, num
 // Glides the camera to center on the focused pile (or back to the whole room), then lets go
 // so dragging stays free.
 function CameraRig({ target, distance }: { target: [number, number, number]; distance: number }) {
-  const { camera, controls } = useThree() as unknown as { camera: THREE.PerspectiveCamera; controls: { target: THREE.Vector3; update: () => void } | null };
+  const { camera, controls, size } = useThree() as unknown as { camera: THREE.PerspectiveCamera; controls: { target: THREE.Vector3; update: () => void } | null; size: { width: number; height: number } };
+  // A tall, narrow (portrait phone) view sees less of the room sideways: back the camera off.
+  const aspect = size.width / Math.max(1, size.height);
+  const fit = aspect < 1.2 ? Math.min(2.1, 1.25 / aspect) : 1;
   const moving = useRef(true);
   const [goal] = useState(() => new THREE.Vector3());
   const [dir] = useState(() => new THREE.Vector3());
-  useEffect(() => { moving.current = true; }, [target[0], target[1], target[2], distance]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { moving.current = true; }, [target[0], target[1], target[2], distance, fit]); // eslint-disable-line react-hooks/exhaustive-deps
   useFrame(() => {
     if (!controls || !moving.current) return;
     goal.set(...target);
     controls.target.lerp(goal, 0.08);
     dir.copy(camera.position).sub(controls.target);
     const d = dir.length();
-    dir.setLength(d + (distance - d) * 0.08);
+    dir.setLength(d + (distance * fit - d) * 0.08);
     camera.position.copy(controls.target).add(dir);
     controls.update();
-    if (controls.target.distanceTo(goal) < 0.02 && Math.abs(d - distance) < 0.05) moving.current = false;
+    if (controls.target.distanceTo(goal) < 0.02 && Math.abs(d - distance * fit) < 0.05) moving.current = false;
   });
   return null;
 }
@@ -427,6 +430,8 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
   weather?: WindowWeather | null;     // live weather outside the windows
 }) {
   const [registry] = useState(() => new Map<string, LabelEntry>());
+  // Phones and tablets: a lighter vault (lower resolution, no shadows, fewer particles).
+  const [lowPower] = useState(() => typeof window !== "undefined" && window.matchMedia?.("(max-width: 768px), (pointer: coarse)").matches);
   // Day or night outside, from the viewer's clock (windows, and how bright the room is).
   const [hour] = useState(() => new Date().getHours() + new Date().getMinutes() / 60);
   const daylight = hour >= 7 && hour < 17.5 ? 1 : hour >= 17.5 && hour < 19.5 ? 0.5 : 0;
@@ -472,16 +477,17 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
   // The office around the money: cards by the back wall, plenty of floor on every side.
 
   return (
-    <Canvas shadows camera={{ position: [7, 7, 11], fov: 42 }} dpr={[1, 1.75]} onPointerMissed={() => { document.body.style.cursor = ""; }}>
+    <Canvas shadows={!lowPower} camera={{ position: [7, 7, 11], fov: lowPower ? 48 : 42 }} dpr={lowPower ? [1, 1.25] : [1, 1.75]}
+      gl={{ powerPreference: lowPower ? "low-power" : "high-performance", antialias: !lowPower }} onPointerMissed={() => { document.body.style.cursor = ""; }}>
       <color attach="background" args={["#120b07"]} />
       <fog attach="fog" args={["#120b07", 20, 40]} />
       <ambientLight intensity={0.22 + daylight * 0.18} color="#ffd9b0" />
       <hemisphereLight args={["#ffe2bd", "#1a0e07", 0.35 + daylight * 0.3]} />
       <directionalLight position={[6, 10, 8]} intensity={0.55} color="#ffd7a8" castShadow shadow-mapSize={[1024, 1024]} />
-      <OfficeRoom width={roomW} zBack={zBack} zFront={zFront} hour={hour} weather={weather} isPrivate={isPrivate}
+      <OfficeRoom width={roomW} zBack={zBack} zFront={zFront} hour={hour} weather={weather} isPrivate={isPrivate} lowPower={lowPower}
         ledger={debts.map((d) => ({ label: d.label, value: d.value }))}
         rugCenter={[0, rows * cell / 2 - cell / 2]} rugSize={[Math.max(6, cols * cell + 1), Math.max(5, rows * cell + 1)]} />
-      <ContactShadows position={[0, 0.012, (zBack + zFront) / 2]} scale={Math.max(roomW, zFront - zBack)} far={3} blur={2.4} opacity={0.6} resolution={512} color="#000000" />
+      {!lowPower && <ContactShadows position={[0, 0.012, (zBack + zFront) / 2]} scale={Math.max(roomW, zFront - zBack)} far={3} blur={2.4} opacity={0.6} resolution={512} color="#000000" />}
       <LabelRegistry.Provider value={registry}>
         {debts.map((d, i) => d.kind === "card" ? (
           <GiantCard key={d.id} pile={d} position={debtSpots[i]} size={cardSize(d.value)} onSelect={onSelect} isPrivate={isPrivate}
@@ -491,7 +497,7 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
           <CashPile key={a.id} pile={a} count={counts[i]}
             position={assetSpots[i]} onSelect={onSelect} isPrivate={isPrivate} delay={0.15 + i * 0.09}
             // in a crowded vault only the eight biggest show full labels (the rest their name)
-            fullLabel={assets.length <= 10 || i < 8} tint={tintByChange} focused={focusId === a.id} />
+            fullLabel={lowPower ? assets.length <= 4 || i < 4 : assets.length <= 10 || i < 8} tint={tintByChange} focused={focusId === a.id} />
         ))}
         <LabelResolver />
         {arranging && Array.from({ length: slots }, (_, i) => (
