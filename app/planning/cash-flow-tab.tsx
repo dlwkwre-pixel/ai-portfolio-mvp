@@ -38,7 +38,8 @@ import NeedsAttention, { type AttentionItem } from "./needs-attention";
 import CashForecast60, { type CashEvent } from "./cash-forecast-60";
 import MerchantRulesCard from "./merchant-rules-card";
 import AddTransactionForm from "./add-transaction-form";
-import { deleteImportBatch, updateTransactionBucket, deleteTransaction, dismissUnusualCharges } from "./planning-actions";
+import { deleteImportBatch, updateTransactionBucket, deleteTransaction, dismissUnusualCharges, getApyChecks, setAccountRate } from "./planning-actions";
+import type { ApyCheck } from "@/lib/planning/apy-check";
 import TransactionImportPanel, { type ImportSavedSummary } from "./transaction-import-panel";
 import MonthTransactions from "./month-transactions";
 
@@ -1377,6 +1378,13 @@ export default function CashFlowOS({
 
   // ── Needs attention: everything that wants a look, gathered in one place ──
   const [hiddenAlerts, setHiddenAlerts] = useState<string[]>([]);
+  // Savings APY vs what the last interest payment actually paid (loaded after the page).
+  const [apyChecks, setApyChecks] = useState<ApyCheck[]>([]);
+  useEffect(() => {
+    let live = true;
+    getApyChecks().then((c) => { if (live) setApyChecks(c); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
   const fmt2 = (n: number) => (isPrivate ? "••••" : `$${n.toFixed(2)}`);
   const goToMonthOut = (y: number, m: number) => {
     setSelYear(y); setSelMonth(m);
@@ -1400,6 +1408,17 @@ export default function CashFlowOS({
       if (Date.now() - Date.parse(`${c.lastDate}T12:00:00`) > 45 * 86_400_000) continue;
       items.push({ id, tone: "warn", text: `${c.merchant} went up from ${fmt2(c.previous)} to ${fmt2(c.latest)} a month (${fmt(c.increase * 12)} more a year)`,
         action: { label: "Got it", onClick: () => { setHiddenAlerts((h) => [...h, id]); void dismissUnusualCharges([id]); } } });
+    }
+    for (const c of apyChecks) {
+      const id = `apy:${c.ref.slice(7, 40)}_${c.paidOn}`;
+      if (Math.abs(c.paid - c.saved) < 0.15 || hiddenAlerts.includes(id) || dismissedAlerts.includes(id)) continue;
+      const month = new Date(`${c.paidOn}T12:00:00`).toLocaleDateString("en-US", { month: "long" });
+      items.push({ id, tone: "info",
+        text: `${c.label}'s ${month} interest (${fmt2(c.interest)} on about ${fmt(c.avgBalance)}) works out to ${c.paid.toFixed(2)}% APY; you have ${c.saved}% saved. The rate may have changed.`,
+        action: { label: `Use ${c.paid.toFixed(2)}%`, onClick: () => {
+          setHiddenAlerts((h) => [...h, id]);
+          void setAccountRate(c.ref, c.paid);
+        } } });
     }
     for (const bank of bankLink?.needsReconnect ?? []) items.push({ id: `rc-${bank}`, tone: "warn", text: `${bank} stopped syncing: the bank wants you to log in again`, action: { label: "Reconnect", href: "/connections" } });
     if (bankLink?.linked && bankLink.lastSyncedAt && Date.now() - Date.parse(bankLink.lastSyncedAt) > 2 * 86_400_000) {
@@ -2111,7 +2130,7 @@ export default function CashFlowOS({
                     <select
                       aria-label={`How ${t.merchant} counts`}
                       value={t.cash_flow_item_id && src ? src.id : ""}
-                      onChange={async (e) => { await updateTransactionBucket(t.id, e.target.value || null, false); router.refresh(); }}
+                      onChange={(e) => { void updateTransactionBucket(t.id, e.target.value || null, false); }}
                       style={{ minHeight: "32px", maxWidth: "100%", padding: "0 6px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-subtle)", background: "var(--bg-base)", color: "var(--text-secondary)", fontSize: "11px", fontFamily: "var(--font-body)" }}>
                       <option value="">Extra, one-time (on top of expected)</option>
                       {incomeItems.map((i) => <option key={i.id} value={i.id}>{`Paycheck from ${i.label} (replaces expected)`}</option>)}
@@ -2126,7 +2145,7 @@ export default function CashFlowOS({
                     <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", fontSize: "11px", fontFamily: "var(--font-body)", color: "var(--amber)" }}>
                       <span>{`Is this your ${looksLikePay.label} paycheck? As "extra" it's counted on top of your expected pay.`}</span>
                       <button type="button"
-                        onClick={async () => { await updateTransactionBucket(t.id, looksLikePay.id, false); router.refresh(); }}
+                        onClick={() => { void updateTransactionBucket(t.id, looksLikePay.id, false); }}
                         style={{ minHeight: "32px", padding: "0 10px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-default)", background: "var(--bg-elevated)", color: "var(--text-primary)", fontSize: "11px", fontWeight: 600, fontFamily: "var(--font-body)", cursor: "pointer" }}>
                         {`Yes, it's my ${looksLikePay.label} pay`}
                       </button>

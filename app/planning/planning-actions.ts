@@ -1820,7 +1820,7 @@ export async function dismissUnusualCharges(ids: string[]): Promise<{ error?: st
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { error: "Not signed in." };
-  const clean = ids.filter((id) => typeof id === "string" && /^(duplicate|spike|new_big|price):[\w-]{1,64}$/.test(id)).slice(0, 100);
+  const clean = ids.filter((id) => typeof id === "string" && /^(duplicate|spike|new_big|price|apy):[\w-]{1,64}$/.test(id)).slice(0, 100);
   if (clean.length > 0) await kvAddIds(`unusualok:${user.id}`, clean);
   return {};
 }
@@ -1938,7 +1938,9 @@ export async function getVaultTimeline(refs: string[], year: number): Promise<{ 
     ? now.toISOString().slice(0, 10)
     : new Date(Date.UTC(year, i + 1, 0)).toISOString().slice(0, 10)));
   const values: Record<string, number[]> = {};
-  const histories = await Promise.all(clean.map((ref) => getItemHistory(user.id, ref).catch(() => ({ points: [], note: null }))));
+  const { getBankTransactions } = await import("@/lib/connections/plaid");
+  const bankTxns = clean.some((r) => r.startsWith("linked:")) ? await getBankTransactions(user.id).catch(() => []) : [];
+  const histories = await Promise.all(clean.map((ref) => getItemHistory(user.id, ref, bankTxns).catch(() => ({ points: [], note: null }))));
   clean.forEach((ref, k) => {
     const pts = [...histories[k].points].sort((a, b) => a.date.localeCompare(b.date));
     if (pts.length === 0) return;
@@ -1961,4 +1963,18 @@ export async function getVaultGoals(): Promise<{ id: string; name: string; targe
   return (data ?? []).filter((g) => Number(g.target_amount) > 0).map((g) => ({
     id: g.id, name: g.name, target: Number(g.target_amount), current: Number(g.current_amount ?? 0), year: g.target_year ?? null,
   }));
+}
+
+// Savings APY check for Needs attention: what the last interest payment implies vs the saved
+// rate. A rate saved after that payment counts as already up to date.
+export async function getApyChecks(): Promise<import("@/lib/planning/apy-check").ApyCheck[]> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return [];
+  const { data: rows } = await supabase.from("account_rates").select("item_ref, rate_pct, updated_at").eq("user_id", user.id);
+  const rates = Object.fromEntries((rows ?? []).map((r) => [r.item_ref as string, Number(r.rate_pct)]));
+  const updated = new Map((rows ?? []).map((r) => [r.item_ref as string, String(r.updated_at ?? "").slice(0, 10)]));
+  const { checkSavingsApy } = await import("@/lib/planning/apy-check");
+  const checks = await checkSavingsApy(user.id, rates);
+  return checks.filter((c) => !(updated.get(c.ref) && updated.get(c.ref)! > c.paidOn));
 }

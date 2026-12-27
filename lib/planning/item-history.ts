@@ -1,5 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getBankTransactions } from "@/lib/connections/plaid";
+import { getBankTransactions, type BankTransaction } from "@/lib/connections/plaid";
 import { kvGet, kvSet } from "@/lib/kv";
 
 // Value over time for one balance sheet row, for the pop-up chart:
@@ -56,7 +56,8 @@ export async function findBalanceGaps(userId: string, year: number, month: numbe
   }
 }
 
-export async function getItemHistory(userId: string, ref: string): Promise<ItemHistory> {
+// `bankTxns`: pass them in when looking up many accounts at once (read once, not per account).
+export async function getItemHistory(userId: string, ref: string, bankTxns?: BankTransaction[]): Promise<ItemHistory> {
   const admin = createAdminClient();
 
   if (ref.startsWith("portfolio:")) {
@@ -82,7 +83,7 @@ export async function getItemHistory(userId: string, ref: string): Promise<ItemH
     // Rebuild earlier days: walking back from today, undo each day's transactions. Plaid
     // amounts are + for money out, so a bank balance was higher before money left; a card's
     // balance owed was lower before a purchase.
-    const txns = (await getBankTransactions(userId)).filter((t) => t.accountId === accountId && !t.pending && t.date);
+    const txns = (bankTxns ?? await getBankTransactions(userId)).filter((t) => t.accountId === accountId && !t.pending && t.date);
     const today = new Date().toISOString().slice(0, 10);
     const byDate = new Map<string, number>();
     for (const t of txns) byDate.set(t.date, (byDate.get(t.date) ?? 0) + t.amount);

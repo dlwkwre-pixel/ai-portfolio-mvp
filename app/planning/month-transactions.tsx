@@ -42,6 +42,10 @@ export default function MonthTransactions({
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  // A bucket change shows at once (and only that row waits); the save's own revalidation
+  // brings the fresh totals back in the same round trip.
+  const [picked, setPicked] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState<string[]>([]);
   const [filter, setFilter] = useState<Filter | null>(null);
   const [query, setQuery] = useState("");
   const [remember, setRemember] = useState(true);
@@ -112,9 +116,15 @@ export default function MonthTransactions({
       });
       return;
     }
-    startTransition(async () => {
+    const plain = value === "" || itemLabel.has(value);
+    if (plain) setPicked((p) => ({ ...p, [t.id]: value }));
+    setSaving((s) => [...s, t.id]);
+    void (async () => {
       // Still unreviewed → keep it in To review until the ✓ is tapped.
-      const res = await updateTransactionBucket(t.id, value || null, remember && !!value, t.reviewed_at !== null);
+      const res = await updateTransactionBucket(t.id, value || null, remember && !!value, t.reviewed_at !== null)
+        .catch(() => ({ error: "Couldn't save that. Try again.", moved: 0 }));
+      setSaving((s) => s.filter((id) => id !== t.id));
+      setPicked((p) => { const next = { ...p }; delete next[t.id]; return next; });
       if (res.error) { setNotice({ text: res.error, tone: "err" }); return; }
       const dest = value === NEW_PAYCHECK_BUCKET ? "Paycheck"
         : value.startsWith("new:") ? value.slice(4)
@@ -127,8 +137,9 @@ export default function MonthTransactions({
           : `Moved ${t.merchant} to ${dest}${remember && value ? ". Future imports will do the same" : ""}.`,
         tone: "ok",
       });
-      router.refresh();
-    });
+      // a new bucket was created: the page needs the new line too
+      if (!plain) router.refresh();
+    })();
   }
 
   // One tap for the whole unsorted pile: our category guess for each (an existing budget
@@ -224,7 +235,7 @@ export default function MonthTransactions({
     startTransition(async () => {
       const res = await markTransactionsReviewed(ids);
       if (res.error) setNotice({ text: res.error, tone: "err" });
-      router.refresh();
+      // (the action revalidates the page itself — no second refresh)
     });
   }
 
@@ -266,7 +277,7 @@ export default function MonthTransactions({
           {t.direction === "save" && !outOfSavings ? (
             <span style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontFamily: "var(--font-body)" }}>Saved / invested</span>
           ) : (
-            <select value={t.cash_flow_item_id ?? ""} disabled={pending} onChange={(e) => handleBucket(t, e.target.value)} aria-label={`Bucket for ${t.merchant}`}
+            <select value={picked[t.id] ?? t.cash_flow_item_id ?? ""} disabled={saving.includes(t.id)} onChange={(e) => handleBucket(t, e.target.value)} aria-label={`Bucket for ${t.merchant}`}
               style={{ ...selectStyle, borderColor: t.direction === "out" && !t.cash_flow_item_id ? "var(--amber)" : "var(--border-subtle)", color: t.cash_flow_item_id ? "var(--text-primary)" : t.direction === "out" ? "var(--amber)" : "var(--text-secondary)" }}>
               <option value="">{t.direction === "in" ? "Extra, one-time" : outOfSavings ? "Taken out of savings (not a bill)" : "Needs a bucket"}</option>
               {pool.length > 0 && (
