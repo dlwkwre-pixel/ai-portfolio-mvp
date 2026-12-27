@@ -10,6 +10,7 @@ import type { FilingStatus, IncomeType, BracketHeadroom } from "@/lib/tax/estima
 import PageTutorial from "@/app/components/page-tutorial";
 import InfoTooltip from "@/app/components/info-tooltip";
 import RefundForecastCard from "./refund-forecast-card";
+import TaxPacket from "./tax-packet";
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -456,6 +457,7 @@ function RothConversionModeler({ traditionalEstimate, h }: { traditionalEstimate
 
 export default function TaxClient({ data }: { data: TaxPageData }) {
   const [tab, setTab] = useState<TabId>("picture");
+  const [packetOpen, setPacketOpen] = useState(false);
   const [stcgRate, setStcgRate] = useState(0.22);
   const [ltcgRate, setLtcgRate] = useState(0.15);
   const [niitApplies, setNiitApplies] = useState(false);
@@ -716,6 +718,11 @@ export default function TaxClient({ data }: { data: TaxPageData }) {
         .finn-panel { animation: slideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1) both; }
       `}</style>
 
+      {packetOpen && (
+        <TaxPacket year={selectedYear} profile={taxProfile} refund={data.refund} lots={effectiveLots}
+          dividends={dividendIncome} washSales={data.washSaleWarnings} contributions={data.retirementContributions}
+          onClose={() => setPacketOpen(false)} />
+      )}
       <div style={{ display: "flex", flexDirection: "column", gap: "0" }}>
 
         {/* ── HERO BAND ── */}
@@ -724,12 +731,15 @@ export default function TaxClient({ data }: { data: TaxPageData }) {
           <div style={{ position: "relative", zIndex: 1 }}>
 
             {/* Year chips */}
-            <div style={{ display: "flex", gap: "5px", flexWrap: "wrap" as const, marginBottom: "18px" }}>
+            <div style={{ display: "flex", gap: "5px", flexWrap: "wrap" as const, alignItems: "center", marginBottom: "18px" }}>
               {data.years.map(y => (
                 <Link key={y} href={`/tax?year=${y}`} style={{ padding: "3px 11px", borderRadius: "var(--radius-full)", fontSize: "11px", fontWeight: y === selectedYear ? 700 : 400, textDecoration: "none", background: y === selectedYear ? "rgba(14,165,160,0.18)" : "transparent", color: y === selectedYear ? "oklch(0.75 0.18 195)" : "var(--text-muted)", border: `1px solid ${y === selectedYear ? "rgba(14,165,160,0.45)" : "rgba(255,255,255,0.07)"}`, transition: "all 0.12s" }}>
                   {y}
                 </Link>
               ))}
+              <button type="button" onClick={() => setPacketOpen(true)} className="bt-btn bt-btn-ghost bt-btn-sm" style={{ marginLeft: "auto" }}>
+                {`${selectedYear} tax packet (PDF)`}
+              </button>
             </div>
 
             {/* Label */}
