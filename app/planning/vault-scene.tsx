@@ -148,6 +148,7 @@ function cashColor(change: number | null | undefined, tint: boolean): THREE.Colo
 // tumble loose across the floor, and single bills lie scattered among them. Seeded by the
 // pile's id, so the mess is the same mess every visit.
 type Placed = { p: THREE.Vector3; q: THREE.Quaternion };
+const noRaycast = () => {};
 function seeded(seed: string) {
   let h = 2166136261;
   for (let i = 0; i < seed.length; i++) { h ^= seed.charCodeAt(i); h = Math.imul(h, 16777619); }
@@ -157,36 +158,67 @@ function messyLayout(count: number, seed: string): { bundles: Placed[]; bills: P
   const rnd = seeded(seed);
   const e = new THREE.Euler();
   const quat = (x: number, y: number, z: number) => new THREE.Quaternion().setFromEuler(e.set(x, y, z));
-  const looseN = count <= 2 ? 0 : Math.round(count * 0.25);
-  const heapN = count - looseN;
-  const heaps = Math.max(1, Math.min(3, Math.ceil(heapN / 12)));
-  const centers = Array.from({ length: heaps }, (_, k) => {
-    const a = (k / heaps) * Math.PI * 2 + rnd() * 1.2, r = heaps === 1 ? 0 : 0.55 + rnd() * 0.35;
-    return [Math.cos(a) * r + 0.6, Math.sin(a) * r + 0.4] as const;
+  const tiltQ = new THREE.Quaternion(), axis = new THREE.Vector3();
+  const CX = 0.6, CZ = 0.4;            // middle of the pile's spot
+  const LAYER = BUNDLE.h * 0.85;       // bundles settle into each other a little
+  const PER_M2 = 9;                    // loosely packed bundles per square meter of mound
+  const SLOPE = 0.5;                   // height ÷ radius: a low mound, the way loose money slumps
+
+  // Mounds, not towers: a cone holding n bundles has radius ∝ n^(1/3), so ten times the money
+  // is a mound about twice as wide and tall. More money also means more mounds.
+  const looseN = count <= 3 ? 0 : Math.round(count * 0.15);
+  const heapTotal = count - looseN;
+  const heaps = Math.max(1, Math.min(4, Math.round(heapTotal / 28) + 1));
+  const weights = Array.from({ length: heaps }, () => 0.6 + rnd() * 0.8);
+  const wSum = weights.reduce((x, y) => x + y, 0);
+  const sizes = weights.map((w) => Math.round((w / wSum) * heapTotal));
+  sizes[0] += heapTotal - sizes.reduce((x, y) => x + y, 0);
+  const volumePerR3 = (PER_M2 * Math.PI * SLOPE) / (3 * LAYER);  // bundles in a cone of radius 1
+  const radii = sizes.map((n) => Math.max(0.22, Math.cbrt(Math.max(1, n) / volumePerR3)));
+
+  // Biggest mound in the middle; the others nestle around its edge without merging.
+  const order = radii.map((_, i) => i).sort((x, y) => radii[y] - radii[x]);
+  const centers: [number, number][] = new Array(heaps);
+  let reach = 0;
+  order.forEach((h, k) => {
+    if (k === 0) { centers[h] = [CX, CZ]; reach = radii[h]; return; }
+    const ang = (k / Math.max(1, heaps - 1)) * Math.PI * 2 + rnd() * 0.8;
+    const d = radii[order[0]] + radii[h] * 0.85;
+    centers[h] = [CX + Math.cos(ang) * d, CZ + Math.sin(ang) * d];
+    reach = Math.max(reach, d + radii[h]);
   });
+
   const bundles: Placed[] = [];
   let top = BUNDLE.h;
-  for (let i = 0; i < heapN; i++) {
-    const heap = i % heaps, j = Math.floor(i / heaps);
-    // a rough cone: wide at the bottom, fewer bundles each layer up
-    let layer = 0, left = j;
-    while (left >= Math.max(1, 7 - layer * 2)) { left -= Math.max(1, 7 - layer * 2); layer++; }
-    const ring = Math.max(0, 0.34 - layer * 0.1);
-    const a = rnd() * Math.PI * 2;
-    const y = BUNDLE.h / 2 + layer * (BUNDLE.h * 0.85);
-    top = Math.max(top, y + BUNDLE.h / 2);
-    bundles.push({
-      p: new THREE.Vector3(centers[heap][0] + Math.cos(a) * ring * (0.5 + rnd() * 0.6), y, centers[heap][1] + Math.sin(a) * ring * (0.5 + rnd() * 0.6)),
-      q: quat((rnd() - 0.5) * 0.3, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.3),
-    });
-  }
+  sizes.forEach((n, h) => {
+    const r = radii[h], height = r * SLOPE;
+    let placed = 0;
+    for (let layer = 0; placed < n; layer++) {
+      const rl = Math.max(0.14, r * (1 - (layer * LAYER) / Math.max(LAYER, height)));
+      const fit = Math.max(1, Math.round(PER_M2 * Math.PI * rl * rl));
+      for (let k = 0; k < fit && placed < n; k++, placed++) {
+        const ang = rnd() * Math.PI * 2, d = rl * Math.sqrt(rnd());
+        const y = BUNDLE.h / 2 + layer * LAYER + rnd() * 0.02;
+        top = Math.max(top, y + BUNDLE.h / 2);
+        // lie along the slope: tip outward, more so near the edge
+        const q = quat(0, rnd() * Math.PI * 2, 0);
+        axis.set(Math.sin(ang), 0, -Math.cos(ang));
+        tiltQ.setFromAxisAngle(axis, (d / Math.max(0.01, rl)) * Math.atan(SLOPE) * (0.6 + rnd() * 0.6));
+        q.premultiply(tiltQ);
+        bundles.push({ p: new THREE.Vector3(centers[h][0] + Math.cos(ang) * d, y, centers[h][1] + Math.sin(ang) * d), q });
+      }
+    }
+  });
+  // A few bundles that slid off, lying flat just past the mounds.
   for (let i = 0; i < looseN; i++) {
-    const a = rnd() * Math.PI * 2, r = 0.9 + rnd() * 1.1;
-    bundles.push({ p: new THREE.Vector3(0.6 + Math.cos(a) * r, BUNDLE.h / 2, 0.4 + Math.sin(a) * r), q: quat(0, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.06) });
+    const ang = rnd() * Math.PI * 2, d = reach + 0.15 + rnd() * (0.5 + reach * 0.4);
+    bundles.push({ p: new THREE.Vector3(CX + Math.cos(ang) * d, BUNDLE.h / 2, CZ + Math.sin(ang) * d), q: quat(0, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.05) });
   }
-  const bills: Placed[] = Array.from({ length: Math.min(48, 6 + count) }, () => {
-    const a = rnd() * Math.PI * 2, r = 0.3 + rnd() * 2.0;
-    return { p: new THREE.Vector3(0.6 + Math.cos(a) * r, 0.006 + rnd() * 0.01, 0.4 + Math.sin(a) * r), q: quat((rnd() - 0.5) * 0.05, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.05) };
+  // Single bills: more for more money, but a small pile isn't buried in confetti.
+  const billN = Math.min(60, 4 + Math.round(Math.sqrt(count) * 4));
+  const bills: Placed[] = Array.from({ length: billN }, () => {
+    const ang = rnd() * Math.PI * 2, d = reach * 0.7 + rnd() * (0.6 + reach * 0.6);
+    return { p: new THREE.Vector3(CX + Math.cos(ang) * d, 0.006 + rnd() * 0.01, CZ + Math.sin(ang) * d), q: quat((rnd() - 0.5) * 0.05, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.05) };
   });
   return { bundles, bills, top };
 }
@@ -330,7 +362,7 @@ function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, fullL
     if (mess) {
       mess.bundles.forEach((b, i) => { m.compose(b.p, b.q, one); ref.current?.setMatrixAt(i, m); });
       mess.bills.forEach((b, i) => { m.compose(b.p, b.q, one); billsRef.current?.setMatrixAt(i, m); });
-      if (ref.current) ref.current.instanceMatrix.needsUpdate = true;
+      if (ref.current) { ref.current.instanceMatrix.needsUpdate = true; ref.current.computeBoundingSphere(); ref.current.computeBoundingBox(); }
       if (billsRef.current) billsRef.current.instanceMatrix.needsUpdate = true;
       return;
     }
@@ -341,7 +373,7 @@ function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, fullL
       m.compose(new THREE.Vector3(p.x + (r - 0.5) * 0.02, p.y, p.z + (0.5 - r) * 0.015), q, one);
       ref.current?.setMatrixAt(i, m);
     });
-    if (ref.current) ref.current.instanceMatrix.needsUpdate = true;
+    if (ref.current) { ref.current.instanceMatrix.needsUpdate = true; ref.current.computeBoundingSphere(); ref.current.computeBoundingBox(); }
   }, [spots, mess]);
   // Each pile gets its own copy of the bill materials (so tint and glow stay per pile).
   useLayoutEffect(() => {
@@ -371,7 +403,7 @@ function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, fullL
         </instancedMesh>
         {mess && (
           // single bills strewn on the floor
-          <instancedMesh key={`bills-${mess.bills.length}`} ref={billsRef} args={[undefined, undefined, mess.bills.length]} receiveShadow>
+          <instancedMesh key={`bills-${mess.bills.length}`} ref={billsRef} args={[undefined, undefined, mess.bills.length]} receiveShadow raycast={noRaycast}>
             <boxGeometry args={[BUNDLE.w, 0.004, BUNDLE.d]} />
           </instancedMesh>
         )}
@@ -485,7 +517,7 @@ function CameraRig({ target, distance }: { target: [number, number, number]; dis
   return null;
 }
 
-export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = false, focusId = null, layout = null, arranging = false, onSlotTap, newHigh = false, milestone = false, weather = null, goals = [], onGoalSelect, messy = false }: {
+export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = false, focusId = null, layout = null, arranging = false, onSlotTap, newHigh = false, milestone = false, weather = null, goals = [], onGoalSelect, messy = false, scaleMax = null }: {
   piles: VaultPile[];
   onSelect: (p: VaultPile) => void;   // a pile (or its label) was tapped
   isPrivate: boolean;
@@ -499,6 +531,7 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
   weather?: WindowWeather | null;     // live weather outside the windows
   goals?: VaultGoal[];                // savings goals, as jars on the back bench
   messy?: boolean;                    // cash strewn across the floor instead of on pallets
+  scaleMax?: number | null;           // hold the money scale (time-lapse): one bundle = same $ every frame
   onGoalSelect?: (g: VaultGoal) => void;
 }) {
   const [registry] = useState(() => new Map<string, LabelEntry>());
@@ -510,7 +543,7 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
   const assets = piles.filter((p) => !p.owed && p.value > 0).sort((a, b) => b.value - a.value);
   const debts = piles.filter((p) => p.owed && p.value > 0).sort((a, b) => b.value - a.value);
   // One bundle stands for this many dollars: the biggest pile gets ~4 pallets at most.
-  const biggest = Math.max(1, ...assets.map((a) => a.value), ...debts.map((d) => d.value));
+  const biggest = scaleMax ?? Math.max(1, ...assets.map((a) => a.value), ...debts.map((d) => d.value));
   const unit = Math.max(50, biggest / (PER_PALLET * 4));
   const { cols, rows, slots } = vaultGrid(assets.length);
   const cell = PALLET_SIZE * 2 + 1.4;

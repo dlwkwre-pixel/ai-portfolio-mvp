@@ -136,14 +136,17 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
   const [lapseIdx, setLapseIdx] = useState(0);
   const [lapseState, setLapseState] = useState<"off" | "loading" | "playing" | "paused">("off");
   const [lapseYear] = useState(() => new Date().getFullYear());
+  const [lapseNote, setLapseNote] = useState<string | null>(null);
   const startLapse = () => {
     setFocusId(null); setArranging(false); setPicked(null);
     if (lapse) { setLapseIdx(0); setLapseState("playing"); return; }
-    setLapseState("loading");
+    setLapseState("loading"); setLapseNote(null);
     getVaultTimeline(piles.map((p) => p.id), lapseYear).then((t) => {
-      if (t.error || t.months.length === 0) { setLapseState("off"); return; }
+      if (t.error || t.months.length === 0 || Object.keys(t.values).length === 0) {
+        setLapseState("off"); setLapseNote(t.error ?? `No history for ${lapseYear} yet, so there's nothing to replay.`); return;
+      }
       setLapse({ months: t.months, values: t.values }); setLapseIdx(0); setLapseState("playing");
-    }).catch(() => setLapseState("off"));
+    }).catch(() => { setLapseState("off"); setLapseNote("Couldn't load the year. Try again in a moment."); });
   };
   useEffect(() => {
     if (lapseState !== "playing" || !lapse) return;
@@ -160,10 +163,22 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
     ? piles.map((p) => ({ ...p, value: lapse.values[p.id]?.[lapseIdx] ?? p.value, change: undefined, dayChange: undefined }))
     : piles;
   const lapseTotal = scenePiles.reduce((s, p) => s + (p.owed ? -p.value : p.value), 0);
+  // One scale for the whole replay (the year's biggest value), so stacks grow and shrink
+  // month to month instead of the biggest always looking the same size.
+  const lapseMax = lapsing && lapse
+    ? Math.max(1, ...piles.map((p) => p.value), ...Object.values(lapse.values).flat())
+    : null;
 
   const owned = piles.filter((p) => !p.owed).reduce((s, p) => s + p.value, 0);
   const owed = piles.filter((p) => p.owed).reduce((s, p) => s + p.value, 0);
   const focused = piles.find((p) => p.id === focusId) ?? null;
+  // "owed" in the header: fly to the debts, biggest first, the next one on each tap.
+  const debtsList = piles.filter((p) => p.owed && p.value > 0).sort((a, b) => b.value - a.value);
+  const showNextDebt = () => {
+    setArranging(false); setPicked(null); setLapseState("off"); setGoalFocus(null);
+    const at = debtsList.findIndex((d) => d.id === focusId);
+    setFocusId(debtsList[(at + 1) % debtsList.length].id);
+  };
   const sorted = [...piles].filter((p) => p.value > 0).sort((a, b) => b.value - a.value);
 
   return (
@@ -174,7 +189,15 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
           <div style={{ fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontFamily: "var(--font-body)", marginTop: "2px" }}>
             {isPrivate ? "Everything you own and owe, in 3D." : <>
               <span style={{ fontFamily: "var(--font-mono)", color: "var(--text-primary)", fontWeight: 700 }}>{money(netWorth)}</span>
-              {summary ? ` · ${summary}` : ` · ${money(owned)} owned, ${money(owed)} owed`}
+              {summary ? ` · ${summary}` : <>
+                {` · ${money(owned)} owned, `}
+                {debtsList.length > 0 ? (
+                  <button type="button" onClick={showNextDebt} title={debtsList.length > 1 ? "Tap again for the next one" : "Show it in the vault"}
+                    style={{ padding: 0, border: "none", background: "none", color: "var(--red)", fontFamily: "inherit", fontSize: "inherit", textDecoration: "underline", textDecorationStyle: "dotted", textUnderlineOffset: "3px", cursor: "pointer", minHeight: "28px" }}>
+                    {`${money(owed)} owed`}
+                  </button>
+                ) : `${money(owed)} owed`}
+              </>}
             </>}
           </div>
         </div>
@@ -226,7 +249,7 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
         <VaultScene piles={scenePiles} onSelect={tapPile} focusId={arranging ? picked : focusId}
           layout={layout} arranging={arranging} onSlotTap={tapSlot}
           newHigh={celebrate.newHigh && !lapsing} milestone={celebrate.milestone && !lapsing} weather={weather?.condition ?? null}
-          isPrivate={isPrivate} tintByChange={tintByChange} messy={messy}
+          isPrivate={isPrivate} tintByChange={tintByChange} messy={messy} scaleMax={lapseMax}
           goals={lapsing || arranging ? [] : goals} onGoalSelect={(g) => { setFocusId(null); setGoalFocus(g); }} />
         {goalFocus && !arranging && !lapsing && !focused && (
           <div style={{ position: "absolute", left: "12px", top: "12px", maxWidth: "calc(100% - 24px)", padding: "12px 14px", borderRadius: "var(--radius-md)", background: "rgba(18,11,7,0.88)", border: "1px solid rgba(201,162,74,0.45)", color: "#f4ead8", fontFamily: "var(--font-body)", boxShadow: "0 8px 24px rgba(0,0,0,0.35)" }}>
@@ -316,6 +339,7 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
           </div>
         )}
       </div>
+      {lapseNote && <p style={{ margin: 0, padding: "8px 18px 0", fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>{lapseNote}</p>}
       {weatherNote && <p style={{ margin: 0, padding: "8px 18px 0", fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>{weatherNote}</p>}
       <p style={{ margin: 0, padding: "8px 18px 12px", fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>
         {hint ?? "Drag to turn all the way around, pinch or scroll to zoom. Point at a stack to see what it is; tap it (or pick one above) to center on it."}
