@@ -1921,3 +1921,31 @@ export async function setNetWorthTarget(target: NetWorthTarget | null): Promise<
   await kvSet(`nwtarget:${user.id}`, target ?? { amount: 0, by: null }, 10 * 365 * 86_400_000);
   return {};
 }
+
+// Month-end value of each vault pile through a year, for the vault time-lapse. Before an
+// item's first recorded value it's held at that first value (no history ≠ didn't exist).
+export async function getVaultTimeline(refs: string[], year: number): Promise<{ months: string[]; values: Record<string, number[]>; error?: string }> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { months: [], values: {}, error: "Not signed in." };
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) return { months: [], values: {}, error: "Bad year." };
+  const clean = Array.from(new Set(refs.filter((r) => typeof r === "string" && r.length > 0 && r.length <= 200))).slice(0, 40);
+  const { getItemHistory } = await import("@/lib/planning/item-history");
+  const now = new Date();
+  const lastMonth = year < now.getFullYear() ? 12 : now.getMonth() + 1;
+  const months = Array.from({ length: lastMonth }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`);
+  const ends = months.map((m, i) => (i === months.length - 1 && year === now.getFullYear()
+    ? now.toISOString().slice(0, 10)
+    : new Date(Date.UTC(year, i + 1, 0)).toISOString().slice(0, 10)));
+  const values: Record<string, number[]> = {};
+  const histories = await Promise.all(clean.map((ref) => getItemHistory(user.id, ref).catch(() => ({ points: [], note: null }))));
+  clean.forEach((ref, k) => {
+    const pts = [...histories[k].points].sort((a, b) => a.date.localeCompare(b.date));
+    if (pts.length === 0) return;
+    values[ref] = ends.map((end) => {
+      const before = pts.filter((p) => p.date.slice(0, 10) <= end).at(-1);
+      return Math.abs((before ?? pts[0]).value);
+    });
+  });
+  return { months, values };
+}

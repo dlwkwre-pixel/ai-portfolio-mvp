@@ -286,7 +286,7 @@ export default function BalanceSheetOS({
 
       {historyOf && <ItemHistoryModal target={historyOf} onClose={closeHistory} isPrivate={isPrivate} />}
 
-      <VaultCard layoutKey="networth" netWorth={netWorth} isPrivate={isPrivate} piles={vaultPiles}
+      <VaultCard layoutKey="networth" timelapse netWorth={netWorth} isPrivate={isPrivate} piles={vaultPiles}
         highWater={netWorthHistory.length > 0 ? Math.max(...netWorthHistory.map((h) => h.net_worth)) : null}
         onSelect={(p) => setHistoryOf({ ref: p.id, label: p.label, isLiability: !!p.owed })} />
 

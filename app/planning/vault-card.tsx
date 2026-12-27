@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import type { VaultPile } from "./vault-scene";
 import { assignSlots, centerSlot, moveTo } from "./vault-layout";
-import { getVaultLayout, saveVaultLayout } from "./planning-actions";
+import { getVaultLayout, saveVaultLayout, getVaultTimeline } from "./planning-actions";
 import type { WeatherNow } from "@/app/api/weather/route";
 
 // The vault: a 3D office of what you own and owe. three.js loads in its own chunk after the
@@ -21,8 +21,9 @@ const VaultScene = dynamic(() => import("./vault-scene"), {
 });
 
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPrivate, title = "Net worth vault", summary, hint, tintByChange = false, highWater = null }: {
+export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPrivate, title = "Net worth vault", summary, hint, tintByChange = false, highWater = null, timelapse = false }: {
   layoutKey: string;                  // which vault's arrangement to load/save ("networth", "portfolio:<id>")
   piles: VaultPile[];
   netWorth: number;
@@ -33,6 +34,7 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
   hint?: string;      // replaces the how-to line under the scene
   tintByChange?: boolean; // color stacks by gain/loss (positions)
   highWater?: number | null; // highest net worth on record: matching it brings out the butler
+  timelapse?: boolean; // offer "Replay the year" (pile ids must be item-history refs)
 }) {
   const [focusId, setFocusId] = useState<string | null>(null);
   // Live weather outside the windows. The location is asked for once (on tap), rounded to
@@ -102,6 +104,36 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
     commit(moveTo(layout, picked, slot));
     setPicked(null);
   };
+  // Time-lapse: the year replayed month by month from each pile's history.
+  const [lapse, setLapse] = useState<{ months: string[]; values: Record<string, number[]> } | null>(null);
+  const [lapseIdx, setLapseIdx] = useState(0);
+  const [lapseState, setLapseState] = useState<"off" | "loading" | "playing" | "paused">("off");
+  const [lapseYear] = useState(() => new Date().getFullYear());
+  const startLapse = () => {
+    setFocusId(null); setArranging(false); setPicked(null);
+    if (lapse) { setLapseIdx(0); setLapseState("playing"); return; }
+    setLapseState("loading");
+    getVaultTimeline(piles.map((p) => p.id), lapseYear).then((t) => {
+      if (t.error || t.months.length === 0) { setLapseState("off"); return; }
+      setLapse({ months: t.months, values: t.values }); setLapseIdx(0); setLapseState("playing");
+    }).catch(() => setLapseState("off"));
+  };
+  useEffect(() => {
+    if (lapseState !== "playing" || !lapse) return;
+    const t = setInterval(() => {
+      setLapseIdx((i) => {
+        if (i >= lapse.months.length - 1) { setLapseState("paused"); return i; }
+        return i + 1;
+      });
+    }, 1100);
+    return () => clearInterval(t);
+  }, [lapseState, lapse]);
+  const lapsing = lapseState === "playing" || lapseState === "paused";
+  const scenePiles: VaultPile[] = lapsing && lapse
+    ? piles.map((p) => ({ ...p, value: lapse.values[p.id]?.[lapseIdx] ?? p.value, change: undefined, dayChange: undefined }))
+    : piles;
+  const lapseTotal = scenePiles.reduce((s, p) => s + (p.owed ? -p.value : p.value), 0);
+
   const owned = piles.filter((p) => !p.owed).reduce((s, p) => s + p.value, 0);
   const owed = piles.filter((p) => p.owed).reduce((s, p) => s + p.value, 0);
   const focused = piles.find((p) => p.id === focusId) ?? null;
@@ -130,7 +162,13 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
             Live weather
           </button>
         )}
-        <button type="button" aria-pressed={arranging} onClick={() => { setArranging((a) => !a); setPicked(null); setFocusId(null); }}
+        {timelapse && (
+          <button type="button" onClick={lapsing ? () => setLapseState("off") : startLapse} disabled={lapseState === "loading"}
+            style={{ minHeight: "36px", padding: "0 12px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-subtle)", background: "var(--bg-elevated)", color: "var(--text-secondary)", fontFamily: "var(--font-body)", fontSize: "var(--text-xs)", fontWeight: 600, cursor: "pointer", opacity: lapseState === "loading" ? 0.6 : 1 }}>
+            {lapseState === "loading" ? "Loading the year…" : lapsing ? "Back to today" : `Replay ${lapseYear}`}
+          </button>
+        )}
+        <button type="button" aria-pressed={arranging} onClick={() => { setArranging((a) => !a); setPicked(null); setFocusId(null); setLapseState("off"); }}
           style={{ minHeight: "36px", padding: "0 12px", borderRadius: "var(--radius-sm)", border: `1px solid ${arranging ? "var(--brand-blue)" : "var(--border-subtle)"}`, background: arranging ? "rgba(14,165,160,0.14)" : "var(--bg-elevated)", color: arranging ? "var(--brand-blue)" : "var(--text-secondary)", fontFamily: "var(--font-body)", fontSize: "var(--text-xs)", fontWeight: 600, cursor: "pointer" }}>
           {arranging ? "Done arranging" : "Arrange"}
         </button>
@@ -146,10 +184,27 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
       </div>
       {/* taller on phones held upright, so the room isn't a thin strip */}
       <div style={{ position: "relative", height: "clamp(340px, 62vh, 560px)", background: "var(--dark-panel)", touchAction: "none" }}>
-        <VaultScene piles={piles} onSelect={tapPile} focusId={arranging ? picked : focusId}
+        <VaultScene piles={scenePiles} onSelect={tapPile} focusId={arranging ? picked : focusId}
           layout={layout} arranging={arranging} onSlotTap={tapSlot}
-          newHigh={celebrate.newHigh} milestone={celebrate.milestone} weather={weather?.condition ?? null}
+          newHigh={celebrate.newHigh && !lapsing} milestone={celebrate.milestone && !lapsing} weather={weather?.condition ?? null}
           isPrivate={isPrivate} tintByChange={tintByChange} />
+        {lapsing && lapse && (
+          <div aria-live="polite" style={{ position: "absolute", left: "12px", right: "12px", bottom: "12px", padding: "10px 14px", borderRadius: "var(--radius-md)", background: "rgba(18,11,7,0.88)", border: "1px solid rgba(201,162,74,0.45)", color: "#f4ead8", fontFamily: "var(--font-body)", display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+            <div style={{ flex: "1 1 160px" }}>
+              <div style={{ fontSize: "var(--text-xs)", fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: "#c9a24a" }}>
+                {`${MONTHS[Number(lapse.months[lapseIdx].slice(5, 7)) - 1]} ${lapse.months[lapseIdx].slice(0, 4)}${lapseIdx === lapse.months.length - 1 && lapseYear === new Date().getFullYear() ? " (today)" : ""}`}
+              </div>
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: "20px", fontWeight: 700 }}>{isPrivate ? "••••••" : money(lapseTotal)}</div>
+            </div>
+            <input type="range" min={0} max={lapse.months.length - 1} value={lapseIdx} aria-label="Month"
+              onChange={(e) => { setLapseIdx(Number(e.target.value)); setLapseState("paused"); }}
+              style={{ flex: "2 1 160px", accentColor: "#c9a24a", minHeight: "32px" }} />
+            <button type="button" onClick={() => { if (lapseState === "playing") setLapseState("paused"); else { if (lapseIdx >= lapse.months.length - 1) setLapseIdx(0); setLapseState("playing"); } }}
+              style={{ minHeight: "36px", minWidth: "72px", padding: "0 12px", borderRadius: "var(--radius-sm)", border: "1px solid #c9a24a", background: "#c9a24a", color: "#1a0f08", fontWeight: 700, fontSize: "var(--text-xs)", fontFamily: "var(--font-body)", cursor: "pointer" }}>
+              {lapseState === "playing" ? "Pause" : lapseIdx >= lapse.months.length - 1 ? "Replay" : "Play"}
+            </button>
+          </div>
+        )}
         {arranging && (
           <div style={{ position: "absolute", left: "12px", top: "12px", right: "12px", padding: "10px 12px", borderRadius: "var(--radius-md)", background: "rgba(18,11,7,0.88)", border: "1px solid rgba(201,162,74,0.45)", color: "#f4ead8", fontFamily: "var(--font-body)", fontSize: "var(--text-xs)", display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
             <span style={{ flex: 1, minWidth: "180px" }}>
