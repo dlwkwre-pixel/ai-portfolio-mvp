@@ -6,6 +6,7 @@ import type { VaultPile } from "./vault-scene";
 import { assignSlots, centerSlot, moveTo } from "./vault-layout";
 import { getVaultLayout, saveVaultLayout, getVaultTimeline, getVaultGoals } from "./planning-actions";
 import type { VaultGoal } from "./vault-jars";
+import { startAmbience } from "./vault-sound";
 import Link from "next/link";
 import type { WeatherNow } from "@/app/api/weather/route";
 
@@ -46,6 +47,8 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
 }) {
   const [focusId, setFocusId] = useState<string | null>(null);
   const messy = useSyncExternalStore(subscribeMessy, readMessy, () => false);
+  // Ambient sound: off on every visit; on only after a tap (browsers require one anyway).
+  const [sound, setSound] = useState(false);
   // Live weather outside the windows. The location is asked for once (on tap), rounded to
   // ~10 km, and remembered on this device.
   const [weather, setWeather] = useState<WeatherNow | null>(null);
@@ -113,6 +116,11 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
     commit(moveTo(layout, picked, slot));
     setPicked(null);
   };
+  useEffect(() => {
+    if (!sound) return;
+    return startAmbience(weather?.condition ?? null);
+  }, [sound, weather?.condition]);
+
   // Goal jars (Planning → Goals), loaded once.
   const [goals, setGoals] = useState<VaultGoal[]>([]);
   const [goalFocus, setGoalFocus] = useState<VaultGoal | null>(null);
@@ -181,6 +189,10 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
             Live weather
           </button>
         )}
+        <button type="button" aria-pressed={sound} onClick={() => setSound((v) => !v)} title="Fire, clock and the weather outside"
+          style={{ minHeight: "36px", padding: "0 12px", borderRadius: "var(--radius-sm)", border: `1px solid ${sound ? "var(--brand-blue)" : "var(--border-subtle)"}`, background: sound ? "rgba(14,165,160,0.14)" : "var(--bg-elevated)", color: sound ? "var(--brand-blue)" : "var(--text-secondary)", fontFamily: "var(--font-body)", fontSize: "var(--text-xs)", fontWeight: 600, cursor: "pointer" }}>
+          {sound ? "🔊 Sound on" : "🔈 Sound"}
+        </button>
         <div role="group" aria-label="How the cash sits" style={{ display: "inline-flex", padding: "2px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-subtle)", background: "var(--bg-elevated)" }}>
           {([["Tidy", false], ["Messy", true]] as const).map(([label, on]) => (
             <button key={label} type="button" aria-pressed={messy === on} onClick={() => writeMessy(on)}
