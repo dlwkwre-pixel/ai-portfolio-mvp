@@ -3,7 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { toMonthlyAmount } from "@/lib/planning/frequency";
 import { findUnusualCharges } from "@/lib/planning/unusual-charges";
 import { kvGetIds } from "@/lib/kv";
-import type { CashFlowTransaction } from "@/lib/planning/transactions";
+import { findRecurringCharges, priceAlertId, type CashFlowTransaction } from "@/lib/planning/transactions";
 
 // Vercel Cron, Sundays. One in-app "your week in money" notification per user who budgets
 // in Cash Flow: spending pace this month, bills due in the next 7 days, charges worth a
@@ -68,6 +68,10 @@ export async function GET(request: Request) {
       const ok = new Set(await kvGetIds(`unusualok:${userId}`));
       const unusual = findUnusualCharges(txns, now).filter((a) => !ok.has(a.id));
       if (unusual.length > 0) lines.push(`${unusual.length} charge${unusual.length === 1 ? "" : "s"} worth a look in Cash Flow.`);
+      // Subscriptions that charged a higher price this week.
+      const weekAgo = new Date(now.getTime() - 7 * DAY).toISOString().slice(0, 10);
+      const raised = findRecurringCharges(txns, now).filter((c) => c.increase > 0 && c.previous !== null && c.lastDate >= weekAgo && !ok.has(priceAlertId(c)));
+      if (raised.length > 0) lines.push(`Price went up: ${raised.slice(0, 3).map((c) => `${c.merchant} ${money(c.previous ?? 0)} → ${money(c.latest)}`).join(", ")}.`);
 
       // Portfolio value now vs a week ago (includes any deposits/withdrawals, so it's
       // labeled as a value change, not a return).

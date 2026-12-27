@@ -16,7 +16,7 @@ import {
   MONTH_NAMES, normLabel, categoryOf, EXPENSE_CATEGORIES, getCategoryForExpense,
 } from "./planning-shared";
 import { computeAvailableToInvest, nextOccurrenceOnOrAfter, toDateOnly } from "@/lib/planning/cash-flow-forecast";
-import { computeMonthIncome, findRecurringCharges, isSavingsAdjustment, recentPaycheck, recordedIncomeByMonth, type CashFlowTransaction } from "@/lib/planning/transactions";
+import { computeMonthIncome, findRecurringCharges, isSavingsAdjustment, priceAlertId, recentPaycheck, recordedIncomeByMonth, type CashFlowTransaction } from "@/lib/planning/transactions";
 import UnrecordedBills, { type UnrecordedLine } from "./unrecorded-bills";
 import MonthCloseCard, { type MonthCloseRow } from "./month-close-card";
 import RecurringChargesCard from "./recurring-charges-card";
@@ -38,7 +38,7 @@ import NeedsAttention, { type AttentionItem } from "./needs-attention";
 import CashForecast60, { type CashEvent } from "./cash-forecast-60";
 import MerchantRulesCard from "./merchant-rules-card";
 import AddTransactionForm from "./add-transaction-form";
-import { deleteImportBatch, updateTransactionBucket, deleteTransaction } from "./planning-actions";
+import { deleteImportBatch, updateTransactionBucket, deleteTransaction, dismissUnusualCharges } from "./planning-actions";
 import TransactionImportPanel, { type ImportSavedSummary } from "./transaction-import-panel";
 import MonthTransactions from "./month-transactions";
 
@@ -1369,7 +1369,15 @@ export default function CashFlowOS({
       }))
     : null;
   const selBlend = sumBlendedExpenses(selPeriod, selPeriod);
+  const recurringCharges = useMemo(
+    () => findRecurringCharges(transactions, now),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [transactions],
+  );
+
   // ── Needs attention: everything that wants a look, gathered in one place ──
+  const [hiddenAlerts, setHiddenAlerts] = useState<string[]>([]);
+  const fmt2 = (n: number) => (isPrivate ? "••••" : `$${n.toFixed(2)}`);
   const goToMonthOut = (y: number, m: number) => {
     setSelYear(y); setSelMonth(m);
     setTimeout(() => document.getElementById("cf-money-out")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
@@ -1384,6 +1392,14 @@ export default function CashFlowOS({
       const unsorted = rows.filter((t) => t.direction === "out" && !t.cash_flow_item_id).length;
       if (unreviewed > 0) items.push({ id: `rev-${p}`, tone: "info", text: `${unreviewed} ${name} transaction${unreviewed === 1 ? "" : "s"} to review`, action: { label: "Review", onClick: () => goToMonthOut(y, m) } });
       if (unsorted > 0) items.push({ id: `sort-${p}`, tone: "warn", text: `${unsorted} ${name} charge${unsorted === 1 ? "" : "s"} with no bucket (not counted yet)`, action: { label: "Sort", onClick: () => goToMonthOut(y, m) } });
+    }
+    // A bill or subscription that just started charging more (until "Got it").
+    for (const c of recurringCharges) {
+      const id = priceAlertId(c);
+      if (c.stale || c.increase <= 0 || c.previous === null || hiddenAlerts.includes(id) || dismissedAlerts.includes(id)) continue;
+      if (Date.now() - Date.parse(`${c.lastDate}T12:00:00`) > 45 * 86_400_000) continue;
+      items.push({ id, tone: "warn", text: `${c.merchant} went up from ${fmt2(c.previous)} to ${fmt2(c.latest)} a month (${fmt(c.increase * 12)} more a year)`,
+        action: { label: "Got it", onClick: () => { setHiddenAlerts((h) => [...h, id]); void dismissUnusualCharges([id]); } } });
     }
     for (const bank of bankLink?.needsReconnect ?? []) items.push({ id: `rc-${bank}`, tone: "warn", text: `${bank} stopped syncing: the bank wants you to log in again`, action: { label: "Reconnect", href: "/connections" } });
     if (bankLink?.linked && bankLink.lastSyncedAt && Date.now() - Date.parse(bankLink.lastSyncedAt) > 2 * 86_400_000) {
@@ -1407,11 +1423,6 @@ export default function CashFlowOS({
     return findUnusualCharges(transactions, now).filter((a) => !ok.has(a.id));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [transactions, dismissedAlerts]);
-  const recurringCharges = useMemo(
-    () => findRecurringCharges(transactions, now),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [transactions],
-  );
 
   // Close-out for the month that just ended — shown once someone has recorded anything.
   const prevPeriod = nowPeriod - 1;

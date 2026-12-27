@@ -836,3 +836,9 @@ export function recordedIncomeByMonth(txns: CashFlowTransaction[], sourceId: str
   }
   return Array.from(byMonth.entries()).sort((a, b) => b[0] - a[0]).map(([, v]) => v);
 }
+
+// Stable id for "this subscription went up" so a dismissed alert stays dismissed until the
+// next price change (the date of the new price is part of it). Fits dismissUnusualCharges' shape.
+export function priceAlertId(c: RecurringCharge): string {
+  return `price:${c.key.replace(/[^\w-]/g, "_").slice(0, 40)}_${c.lastDate}`;
+}

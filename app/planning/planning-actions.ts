@@ -1820,7 +1820,7 @@ export async function dismissUnusualCharges(ids: string[]): Promise<{ error?: st
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { error: "Not signed in." };
-  const clean = ids.filter((id) => typeof id === "string" && /^(duplicate|spike|new_big):[\w-]{1,64}$/.test(id)).slice(0, 100);
+  const clean = ids.filter((id) => typeof id === "string" && /^(duplicate|spike|new_big|price):[\w-]{1,64}$/.test(id)).slice(0, 100);
   if (clean.length > 0) await kvAddIds(`unusualok:${user.id}`, clean);
   return {};
 }
