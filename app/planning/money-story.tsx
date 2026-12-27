@@ -23,7 +23,7 @@ function snapshotChange(history: NetWorthSnapshot[], year: number, month: number
 }
 
 export default function MoneyStory({
-  income, spent, pendingPlanned = 0, setAside = 0, setAsideNotMoved = 0, setAsideLabels = [], saved, invested = null, year, month, fromMonth = month, netWorthHistory, isPrivate, rangeSwitch, cashName = "checking",
+  income, spent, pendingPlanned = 0, setAside = 0, setAsideNotMoved = 0, setAsideLabels = [], saved, invested = null, year, month, fromMonth = month, netWorthHistory, isPrivate, rangeSwitch, cashName = "checking", bare = false,
 }: {
   income: number;
   spent: number;          // everyday spending recorded this month (bills that aren't monthly excluded)
@@ -40,6 +40,7 @@ export default function MoneyStory({
   isPrivate: boolean;
   rangeSwitch?: React.ReactNode;
   cashName?: string;       // where leftover money sits: "checking", or the savings account they spend from
+  bare?: boolean;          // inside another card: no border or background of its own
 }) {
   const money = (n: number) => (isPrivate ? "••••" : `$${Math.round(Math.abs(n)).toLocaleString()}`);
   const signed = (n: number) => (isPrivate ? "••••" : `${n >= 0 ? "+" : "−"}$${Math.round(Math.abs(n)).toLocaleString()}`);
@@ -67,7 +68,9 @@ export default function MoneyStory({
   ];
 
   return (
-    <div className="cfo-zone" style={{ background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-lg)", padding: "14px 18px", marginBottom: "10px", display: "flex", flexDirection: "column", gap: "12px" }}>
+    <div className={bare ? undefined : "cfo-zone"} style={bare
+      ? { display: "flex", flexDirection: "column", gap: "12px" }
+      : { background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-lg)", padding: "14px 18px", marginBottom: "10px", display: "flex", flexDirection: "column", gap: "12px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
         <div style={{ fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-primary)", fontFamily: "var(--font-body)" }}>
           {multi ? `Where your money went, ${MONTH_NAMES[fromMonth - 1].slice(0, 3)}–${name.slice(0, 3)} ${year}` : `Where ${name}'s money went`}

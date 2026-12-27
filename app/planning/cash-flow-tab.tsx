@@ -2354,13 +2354,14 @@ export default function CashFlowOS({
 
       <CfSectionTitle step="3" title="Left over" hint="Income minus spending, and where it should go." />
       <SinkingFunds funds={sinkingFunds} isPrivate={isPrivate} />
+      <div className="cfo-zone" style={{ background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-lg)", padding: "14px 18px", marginBottom: "10px", display: "flex", flexDirection: "column", gap: "14px" }}>
       {ytdStory ? (
-        <MoneyStory income={ytdStory.income} spent={ytdStory.spent} pendingPlanned={ytdStory.pending}
+        <MoneyStory bare income={ytdStory.income} spent={ytdStory.spent} pendingPlanned={ytdStory.pending}
           setAside={ytdStory.setAside} setAsideNotMoved={ytdStory.notMoved} setAsideLabels={sinkingFunds.map((f) => f.label)}
           saved={ytdStory.saved} invested={ytdStory.invested} year={selYear} month={selMonth} fromMonth={ytdFromMonth} netWorthHistory={netWorthHistory} isPrivate={isPrivate} cashName={bankLink?.hub?.label ?? "checking"}
           rangeSwitch={<RangeSwitch value={storyRange} onChange={setStoryRange} monthLabel={MONTH_NAMES[selMonth - 1].slice(0, 3)} />} />
       ) : (
-        <MoneyStory income={selIncome.total} spent={Math.max(0, selBlend.recordedTotal + selBlend.setAsideTotal - reserveThisMonth)} pendingPlanned={selBlend.assumedTotal}
+        <MoneyStory bare income={selIncome.total} spent={Math.max(0, selBlend.recordedTotal + selBlend.setAsideTotal - reserveThisMonth)} pendingPlanned={selBlend.assumedTotal}
           setAside={reserveThisMonth} setAsideNotMoved={reserveNotMoved} setAsideLabels={sinkingFunds.map((f) => f.label)}
           saved={savedForStory} invested={investedByMonth[`${selYear}-${String(selMonth).padStart(2, "0")}`] ?? null} year={selYear} month={selMonth} netWorthHistory={netWorthHistory} isPrivate={isPrivate} cashName={bankLink?.hub?.label ?? "checking"}
           rangeSwitch={<RangeSwitch value={storyRange} onChange={setStoryRange} monthLabel={MONTH_NAMES[selMonth - 1].slice(0, 3)} />} />
@@ -2379,10 +2380,9 @@ export default function CashFlowOS({
           ? "var(--text-secondary)"
           : forecast.availableToInvest >= 0 ? "oklch(0.72 0.19 145)" : "oklch(0.65 0.18 25)";
         return (
-      <div className="cfo-zone" style={{
-        background: "var(--bg-surface)", border: `1px ${nothingLogged ? "dashed" : "solid"} var(--border-subtle)`,
-        borderRadius: "var(--radius-lg)", padding: "16px 20px", marginBottom: "10px",
-        opacity: nothingLogged ? 0.85 : 1, transition: "opacity 0.2s, border-style 0.2s",
+      <div style={{
+        borderTop: "1px solid var(--border-subtle)", paddingTop: "14px",
+        opacity: nothingLogged ? 0.85 : 1, transition: "opacity 0.2s",
       }}>
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: "12px" }}>
           <div>
@@ -2565,6 +2565,7 @@ export default function CashFlowOS({
       </div>
         );
       })()}
+      </div>
 
       <CfSectionTitle title="Insights" hint="Patterns across your plan and recent months." />
       {/* Atlas Insight Strip */}
