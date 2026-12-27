@@ -1,7 +1,7 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { ContactShadows, Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import OfficeRoom from "./vault-office";
@@ -200,13 +200,62 @@ const labelStyle = (active: boolean): React.CSSProperties => ({
   fontFamily: "var(--font-mono)", fontSize: "11px", transition: "border-color 0.15s, background 0.15s",
 });
 
-function PileLabel({ pile, owed, full, active, isPrivate, onSelect }: {
+// Labels never overlap: every label registers where it hangs in 3D, and a resolver projects
+// them to the screen a few times a second and nudges each one up until it's clear of the
+// ones already placed (bigger piles, the hovered one and the focused one go first). A label
+// with no clear spot fades out until its pile is hovered.
+type LabelEntry = { el: HTMLElement; anchor: THREE.Vector3; priority: () => number };
+const LabelRegistry = createContext<Map<string, LabelEntry> | null>(null);
+
+function useRegisterLabel(id: string, anchor: [number, number, number], priority: () => number) {
+  const registry = useContext(LabelRegistry);
+  const el = useRef<HTMLButtonElement>(null);
+  const prio = useRef(priority);
+  useEffect(() => { prio.current = priority; });
+  useEffect(() => {
+    if (!registry || !el.current) return;
+    registry.set(id, { el: el.current, anchor: new THREE.Vector3(...anchor), priority: () => prio.current() });
+    return () => { registry.delete(id); };
+  }, [registry, id, anchor[0], anchor[1], anchor[2]]); // eslint-disable-line react-hooks/exhaustive-deps
+  return el;
+}
+
+function LabelResolver() {
+  const registry = useContext(LabelRegistry);
+  const { camera, size } = useThree();
+  const frame = useRef(0);
+  const [v] = useState(() => new THREE.Vector3());
+  useFrame(() => {
+    if (!registry || frame.current++ % 4 !== 0) return;
+    const items = [...registry.values()].map((e) => {
+      v.copy(e.anchor).project(camera);
+      return { e, x: (v.x + 1) / 2 * size.width, y: (1 - v.y) / 2 * size.height, behind: v.z > 1, w: e.el.offsetWidth, h: e.el.offsetHeight, p: e.priority() };
+    }).sort((a, b) => b.p - a.p);
+    const placed: { l: number; r: number; t: number; b: number }[] = [];
+    for (const it of items) {
+      if (it.behind) { it.e.el.style.opacity = "0"; continue; }
+      let shift: number | null = null;
+      for (let k = 0; k < 5; k++) {
+        const dy = -k * (it.h + 4);
+        const rect = { l: it.x - it.w / 2 - 3, r: it.x + it.w / 2 + 3, t: it.y + dy - it.h / 2 - 2, b: it.y + dy + it.h / 2 + 2 };
+        if (!placed.some((q) => rect.l < q.r && rect.r > q.l && rect.t < q.b && rect.b > q.t)) { shift = dy; placed.push(rect); break; }
+      }
+      it.e.el.style.transform = `translateY(${shift ?? 0}px)`;
+      it.e.el.style.opacity = shift === null ? "0" : "1";
+      it.e.el.style.pointerEvents = shift === null ? "none" : "auto";
+    }
+  });
+  return null;
+}
+
+function PileLabel({ pile, owed, full, active, isPrivate, onSelect, labelRef }: {
   pile: VaultPile; owed: boolean; full: boolean; active: boolean; isPrivate: boolean; onSelect: (p: VaultPile) => void;
+  labelRef?: React.Ref<HTMLButtonElement>;
 }) {
   const showAll = full || active;
   const day = pile.dayChange ?? 0;
   return (
-    <button type="button" onClick={() => onSelect(pile)} style={labelStyle(active)}>
+    <button ref={labelRef} type="button" onClick={() => onSelect(pile)} style={{ ...labelStyle(active), transition: "transform 0.25s ease, opacity 0.25s ease, border-color 0.15s, background 0.15s" }}>
       <span style={{ color: owed ? "var(--red)" : "var(--green)", marginRight: "5px" }}>●</span>
       {shortLabel(pile.label)}
       {showAll && <> {isPrivate ? "••••" : owed ? `−${compact(pile.value)}` : compact(pile.value)}</>}
@@ -222,9 +271,9 @@ function PileLabel({ pile, owed, full, active, isPrivate, onSelect }: {
   );
 }
 
-function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, labelLift = 0, fullLabel = true, tint = false }: {
+function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, fullLabel = true, tint = false, focused = false }: {
   pile: VaultPile; count: number; position: [number, number, number]; onSelect: (p: VaultPile) => void; isPrivate: boolean;
-  delay?: number; labelLift?: number; fullLabel?: boolean; tint?: boolean;
+  delay?: number; fullLabel?: boolean; tint?: boolean; focused?: boolean;
 }) {
   const ref = useRef<THREE.InstancedMesh>(null);
   const day = pile.dayChange ?? 0;
@@ -263,6 +312,7 @@ function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, label
   }, [color]);
   const top = 0.16 + Math.min(LAYERS, Math.ceil(Math.min(count, PER_PALLET) / PER_LAYER)) * (BUNDLE.h + 0.01);
   const spanX = (Math.min(pallets, 2) - 1) * (PALLET_SIZE + 0.15);
+  const labelRef = useRegisterLabel(pile.id, [position[0] + spanX / 2, top + 0.45, position[2]], () => (focused ? 3e12 : hovered ? 2e12 : pile.value));
   return (
     <group position={position}>
       <group ref={group} onClick={(e) => { e.stopPropagation(); onSelect(pile); }} {...hoverProps}>
@@ -274,20 +324,21 @@ function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, label
           <boxGeometry args={[BUNDLE.w, BUNDLE.h, BUNDLE.d]} />
         </instancedMesh>
       </group>
-      <Html position={[spanX / 2, top + 0.45 + labelLift, 0]} center zIndexRange={hovered ? [40, 30] : [20, 0]}>
-        <PileLabel pile={pile} owed={false} full={fullLabel} active={hovered} isPrivate={isPrivate} onSelect={onSelect} />
+      <Html position={[spanX / 2, top + 0.45, 0]} center zIndexRange={hovered || focused ? [40, 30] : [20, 0]}>
+        <PileLabel pile={pile} owed={false} full={fullLabel || focused} active={hovered || focused} isPrivate={isPrivate} onSelect={onSelect} labelRef={labelRef} />
       </Html>
     </group>
   );
 }
 
-function DebtCrates({ pile, count, position, onSelect, isPrivate, delay = 0, labelLift = 0 }: {
-  pile: VaultPile; count: number; position: [number, number, number]; onSelect: (p: VaultPile) => void; isPrivate: boolean; delay?: number; labelLift?: number;
+function DebtCrates({ pile, count, position, onSelect, isPrivate, delay = 0, focused = false }: {
+  pile: VaultPile; count: number; position: [number, number, number]; onSelect: (p: VaultPile) => void; isPrivate: boolean; delay?: number; focused?: boolean;
 }) {
   const { group, hovered, hoverProps } = useRiseAndHover(delay);
   const [leather] = useState(getLedgerMaterials);
   const crates = Array.from({ length: count }, (_, i) => [(i % 2) * 0.62, 0.29 + Math.floor(i / 4) * 0.58, Math.floor((i % 4) / 2) * 0.62] as [number, number, number]);
   const top = 0.29 + Math.floor((count - 1) / 4) * 0.58 + 0.3;
+  const labelRef = useRegisterLabel(pile.id, [position[0] + 0.3, top + 0.45, position[2] + 0.3], () => (focused ? 3e12 : hovered ? 2e12 : pile.value));
   return (
     <group position={position}>
       <group ref={group} onClick={(e) => { e.stopPropagation(); onSelect(pile); }} {...hoverProps}>
@@ -297,14 +348,43 @@ function DebtCrates({ pile, count, position, onSelect, isPrivate, delay = 0, lab
           </mesh>
         ))}
       </group>
-      <Html position={[0.3, top + 0.45 + labelLift, 0.3]} center zIndexRange={hovered ? [40, 30] : [20, 0]}>
-        <PileLabel pile={pile} owed full active={hovered} isPrivate={isPrivate} onSelect={onSelect} />
+      <Html position={[0.3, top + 0.45, 0.3]} center zIndexRange={hovered || focused ? [40, 30] : [20, 0]}>
+        <PileLabel pile={pile} owed full active={hovered || focused} isPrivate={isPrivate} onSelect={onSelect} labelRef={labelRef} />
       </Html>
     </group>
   );
 }
 
-export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = false }: { piles: VaultPile[]; onSelect: (p: VaultPile) => void; isPrivate: boolean; tintByChange?: boolean }) {
+// Glides the camera to center on the focused pile (or back to the whole room), then lets go
+// so dragging stays free.
+function CameraRig({ target, distance }: { target: [number, number, number]; distance: number }) {
+  const { camera, controls } = useThree() as unknown as { camera: THREE.PerspectiveCamera; controls: { target: THREE.Vector3; update: () => void } | null };
+  const moving = useRef(true);
+  const [goal] = useState(() => new THREE.Vector3());
+  const [dir] = useState(() => new THREE.Vector3());
+  useEffect(() => { moving.current = true; }, [target[0], target[1], target[2], distance]); // eslint-disable-line react-hooks/exhaustive-deps
+  useFrame(() => {
+    if (!controls || !moving.current) return;
+    goal.set(...target);
+    controls.target.lerp(goal, 0.08);
+    dir.copy(camera.position).sub(controls.target);
+    const d = dir.length();
+    dir.setLength(d + (distance - d) * 0.08);
+    camera.position.copy(controls.target).add(dir);
+    controls.update();
+    if (controls.target.distanceTo(goal) < 0.02 && Math.abs(d - distance) < 0.05) moving.current = false;
+  });
+  return null;
+}
+
+export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = false, focusId = null }: {
+  piles: VaultPile[];
+  onSelect: (p: VaultPile) => void;   // a pile (or its label) was tapped
+  isPrivate: boolean;
+  tintByChange?: boolean;
+  focusId?: string | null;            // center the camera on this pile
+}) {
+  const [registry] = useState(() => new Map<string, LabelEntry>());
   const assets = piles.filter((p) => !p.owed && p.value > 0).sort((a, b) => b.value - a.value);
   const debts = piles.filter((p) => p.owed && p.value > 0).sort((a, b) => b.value - a.value);
   // One bundle stands for this many dollars: the biggest pile gets ~4 pallets at most.
@@ -315,8 +395,22 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
   const assetSpots = assets.map((_, i) => [(i % cols) * cell - ((cols - 1) * cell) / 2, 0, Math.floor(i / cols) * cell] as [number, number, number]);
   const rows = Math.max(1, Math.ceil(assets.length / cols));
   const debtZ = -2.6;
-  // The office: back wall behind the ledgers, left wall with the fireplace; the front and
-  // right stay open toward the camera.
+  const counts = assets.map((a) => Math.min(PER_PALLET * 4, Math.max(1, Math.round(a.value / unit))));
+  const debtSpots = debts.map((_, i) => [i * 1.8 - ((debts.length - 1) * 1.8) / 2 - 0.3, 0, debtZ] as [number, number, number]);
+  // Where the camera looks: the whole money area, or the middle of the focused pile.
+  const roomCenter: [number, number, number] = [0, 0.6, rows * cell / 2 - 1.5];
+  const focusTarget = ((): [number, number, number] => {
+    const ai = assets.findIndex((a) => a.id === focusId);
+    if (ai >= 0) {
+      const pallets = Math.max(1, Math.ceil(counts[ai] / PER_PALLET));
+      const sx = (Math.min(pallets, 2) - 1) * (PALLET_SIZE + 0.15), sz = (Math.ceil(pallets / 2) - 1) * (PALLET_SIZE + 0.15);
+      return [assetSpots[ai][0] + sx / 2, 0.45, assetSpots[ai][2] + sz / 2];
+    }
+    const di = debts.findIndex((d) => d.id === focusId);
+    if (di >= 0) return [debtSpots[di][0] + 0.3, 0.4, debtSpots[di][2] + 0.3];
+    return roomCenter;
+  })();
+  // The office around the money: ledgers by the back wall, plenty of floor on every side.
   const roomW = Math.max(cols * cell + 8, 16);
   const zBack = debtZ - 2.2;
   const zFront = Math.max(rows * cell + 4, 8);
@@ -331,22 +425,23 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
       <OfficeRoom width={roomW} zBack={zBack} zFront={zFront}
         rugCenter={[0, rows * cell / 2 - cell / 2]} rugSize={[Math.max(6, cols * cell + 1), Math.max(5, rows * cell + 1)]} />
       <ContactShadows position={[0, 0.012, (zBack + zFront) / 2]} scale={Math.max(roomW, zFront - zBack)} far={3} blur={2.4} opacity={0.6} resolution={512} color="#000000" />
-      {debts.map((d, i) => (
-        <DebtCrates key={d.id} pile={d} count={Math.min(12, Math.max(1, Math.round(d.value / unit / 6)))}
-          position={[i * 1.8 - ((debts.length - 1) * 1.8) / 2 - 0.3, 0, debtZ]} onSelect={onSelect} isPrivate={isPrivate} delay={0.25 + (assets.length + i) * 0.09}
-          labelLift={(i % 2) * 0.5} />
-      ))}
-      {assets.map((a, i) => (
-        <CashPile key={a.id} pile={a} count={Math.min(PER_PALLET * 4, Math.max(1, Math.round(a.value / unit)))}
-          position={assetSpots[i]} onSelect={onSelect} isPrivate={isPrivate} delay={0.15 + i * 0.09}
-          // Neighbors' labels sit at alternating heights; in a crowded vault only the six
-          // biggest show full labels (the rest show their name, and everything on hover).
-          labelLift={((i % cols) + Math.floor(i / cols)) % 2 * 0.55} fullLabel={assets.length <= 8 || i < 6} tint={tintByChange} />
-      ))}
-      {/* The camera stays in the open front-right of the room: never behind a wall or under
-          the floor (where only the floating labels would show). */}
-      <OrbitControls enablePan={false} minDistance={5} maxDistance={Math.min(20, roomW)} minPolarAngle={0.35} maxPolarAngle={Math.PI / 2.3}
-        minAzimuthAngle={0.05} maxAzimuthAngle={1.45} target={[0, 0.6, rows * cell / 2 - 1.5]} />
+      <LabelRegistry.Provider value={registry}>
+        {debts.map((d, i) => (
+          <DebtCrates key={d.id} pile={d} count={Math.min(12, Math.max(1, Math.round(d.value / unit / 6)))}
+            position={debtSpots[i]} onSelect={onSelect} isPrivate={isPrivate} delay={0.25 + (assets.length + i) * 0.09} focused={focusId === d.id} />
+        ))}
+        {assets.map((a, i) => (
+          <CashPile key={a.id} pile={a} count={counts[i]}
+            position={assetSpots[i]} onSelect={onSelect} isPrivate={isPrivate} delay={0.15 + i * 0.09}
+            // in a crowded vault only the eight biggest show full labels (the rest their name)
+            fullLabel={assets.length <= 10 || i < 8} tint={tintByChange} focused={focusId === a.id} />
+        ))}
+        <LabelResolver />
+      </LabelRegistry.Provider>
+      <CameraRig target={focusTarget} distance={focusId ? 6.5 : 15} />
+      {/* Turn all the way around: whichever wall is between the camera and the money steps
+          aside. The camera never dips under the floor. */}
+      <OrbitControls makeDefault enablePan={false} minDistance={3.5} maxDistance={Math.min(24, roomW + 4)} minPolarAngle={0.3} maxPolarAngle={Math.PI / 2.25} />
     </Canvas>
   );
 }

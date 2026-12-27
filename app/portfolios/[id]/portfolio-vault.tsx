@@ -27,7 +27,7 @@ export default function PortfolioVault({ positions, cash, total }: {
       isPrivate={isPrivate}
       tintByChange
       summary={`${positions.length} position${positions.length === 1 ? "" : "s"}; biggest is ${biggest.label} at ${total > 0 ? Math.round((biggest.value / total) * 100) : 0}%`}
-      hint="Drag to turn, pinch or scroll to zoom. Each stack is sized to the position's value and tinted by its gain (greener) or loss (redder) since you bought it; stacks that moved today glow."
+      hint="Drag to turn all the way around, pinch or scroll to zoom, tap a stack to center on it. Stacks are sized to each position and tinted by gain (greener) or loss (redder) since you bought it; ones that moved today glow."
     />
   );
 }

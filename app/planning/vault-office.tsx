@@ -405,20 +405,212 @@ function Sconce({ position, rotationY = 0 }: { position: [number, number, number
   );
 }
 
-// Back wall at zBack, left wall at xLeft; the floor spans the room.
+// A wall (and whatever hangs on it) that steps aside when the camera is behind it, so the
+// room can be turned a full 360° and the money is never hidden: the Sims-style cutaway.
+function Cutaway({ point, inward, children }: { point: [number, number, number]; inward: [number, number, number]; children: React.ReactNode }) {
+  const group = useRef<THREE.Group>(null);
+  const [p] = useState(() => new THREE.Vector3(...point));
+  const [n] = useState(() => new THREE.Vector3(...inward));
+  const [tmp] = useState(() => new THREE.Vector3());
+  useFrame(({ camera }) => {
+    if (!group.current) return;
+    group.current.visible = tmp.copy(camera.position).sub(p).dot(n) > -0.3;
+  });
+  return <group ref={group}>{children}</group>;
+}
+
+function usePaintingTexture(kind: "landscape" | "hunt" | "portrait") {
+  const [tex] = useState(() => canvasTexture(256, 192, (c) => {
+    if (kind === "portrait") {
+      c.fillStyle = "#1d1a17"; c.fillRect(0, 0, 256, 192);
+      const g = c.createRadialGradient(128, 80, 10, 128, 90, 120); g.addColorStop(0, "#5a4a36"); g.addColorStop(1, "#1d1a17");
+      c.fillStyle = g; c.fillRect(0, 0, 256, 192);
+      c.fillStyle = "#c9a27a"; c.beginPath(); c.ellipse(128, 74, 26, 32, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "#1a1612"; c.beginPath(); c.ellipse(128, 168, 62, 52, 0, Math.PI, 0); c.fill();
+      c.fillStyle = "#e9e1d0"; c.beginPath(); c.moveTo(118, 118); c.lineTo(128, 140); c.lineTo(138, 118); c.fill();
+      return;
+    }
+    const sky = c.createLinearGradient(0, 0, 0, 120);
+    sky.addColorStop(0, kind === "hunt" ? "#7d6a4a" : "#46617a"); sky.addColorStop(1, kind === "hunt" ? "#c8a86a" : "#c9b98f");
+    c.fillStyle = sky; c.fillRect(0, 0, 256, 192);
+    c.fillStyle = "#3e4a2c"; c.beginPath(); c.moveTo(0, 120); c.bezierCurveTo(60, 90, 120, 130, 256, 100); c.lineTo(256, 192); c.lineTo(0, 192); c.fill();
+    c.fillStyle = "#2a321e"; c.beginPath(); c.moveTo(0, 150); c.bezierCurveTo(90, 130, 170, 165, 256, 140); c.lineTo(256, 192); c.lineTo(0, 192); c.fill();
+    c.fillStyle = "#1f2618";
+    for (const x of [30, 190, 215]) { c.beginPath(); c.moveTo(x, 150); c.lineTo(x - 14, 150); c.lineTo(x - 7, 92); c.fill(); }
+    if (kind === "hunt") {
+      c.fillStyle = "#3a2a1a";
+      for (const [x, y] of [[100, 140], [130, 146], [160, 138]]) { c.fillRect(x, y, 18, 8); c.fillRect(x + 14, y - 6, 5, 8); c.fillRect(x + 2, y + 8, 3, 8); c.fillRect(x + 13, y + 8, 3, 8); }
+    }
+  }));
+  return tex;
+}
+
+function Painting({ position, rotationY = 0, size = [1.6, 1.1], kind = "landscape" }: { position: [number, number, number]; rotationY?: number; size?: [number, number]; kind?: "landscape" | "hunt" | "portrait" }) {
+  const tex = usePaintingTexture(kind);
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh><boxGeometry args={[size[0], size[1], 0.07]} /><meshStandardMaterial color={WOOD.brass} metalness={0.65} roughness={0.35} /></mesh>
+      <mesh position={[0, 0, 0.04]}><planeGeometry args={[size[0] - 0.2, size[1] - 0.2]} /><meshStandardMaterial map={tex} roughness={0.9} /></mesh>
+      <mesh position={[0, size[1] / 2 + 0.06, 0.12]} rotation={[0.4, 0, 0]}><boxGeometry args={[0.5, 0.04, 0.06]} /><meshStandardMaterial color={WOOD.brass} metalness={0.7} roughness={0.3} emissive="#ffcf8a" emissiveIntensity={0.3} /></mesh>
+    </group>
+  );
+}
+
+// Tall window: moonlight through the panes, velvet curtains drawn back.
+function TallWindow({ position, rotationY = 0 }: { position: [number, number, number]; rotationY?: number }) {
+  const [night] = useState(() => canvasTexture(128, 256, (c) => {
+    const g = c.createLinearGradient(0, 0, 0, 256); g.addColorStop(0, "#0c1630"); g.addColorStop(1, "#24365e");
+    c.fillStyle = g; c.fillRect(0, 0, 128, 256);
+    c.fillStyle = "#f4f1dc"; c.beginPath(); c.arc(88, 46, 14, 0, Math.PI * 2); c.fill();
+    for (let i = 0; i < 40; i++) { c.fillStyle = "rgba(255,255,255,0.7)"; c.fillRect((i * 53) % 128, (i * 31) % 150, 1.5, 1.5); }
+  }));
+  const folds = Array.from({ length: 5 }, (_, i) => i);
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, 2.4, -0.02]}><planeGeometry args={[1.3, 2.6]} /><meshBasicMaterial map={night} /></mesh>
+      {[-0.65, 0.65].map((x) => <mesh key={x} position={[x, 2.4, 0.02]}><boxGeometry args={[0.08, 2.7, 0.1]} /><meshStandardMaterial color={WOOD.trim} /></mesh>)}
+      {[1.1, 2.4, 3.7].map((y) => <mesh key={y} position={[0, y, 0.02]}><boxGeometry args={[1.38, 0.07, 0.1]} /><meshStandardMaterial color={WOOD.trim} /></mesh>)}
+      <mesh position={[0, 2.4, 0.02]}><boxGeometry args={[0.05, 2.6, 0.08]} /><meshStandardMaterial color={WOOD.trim} /></mesh>
+      <mesh position={[0, 4.0, 0.16]}><cylinderGeometry args={[0.035, 0.035, 2.4, 10]} /><meshStandardMaterial color={WOOD.brass} metalness={0.7} roughness={0.3} /></mesh>
+      {[-1, 1].map((side) => folds.map((f) => (
+        <mesh key={`${side}${f}`} position={[side * (0.78 + f * 0.07), 2.2, 0.16 + (f % 2) * 0.04]}>
+          <cylinderGeometry args={[0.06, 0.09, 3.6, 8]} /><meshStandardMaterial color="#5a1018" roughness={0.85} />
+        </mesh>
+      )))}
+      <mesh position={[0, 0.85, 0.12]}><boxGeometry args={[1.5, 0.08, 0.3]} /><meshStandardMaterial color={WOOD.light} /></mesh>
+      <pointLight position={[0, 2.4, 0.8]} intensity={1.6} distance={4} color="#8fb0ff" />
+    </group>
+  );
+}
+
+function GrandfatherClock({ position, rotationY = 0 }: { position: [number, number, number]; rotationY?: number }) {
+  const pendulum = useRef<THREE.Group>(null);
+  const [still] = useState(prefersReducedMotion);
+  useFrame((s) => { if (pendulum.current && !still) pendulum.current.rotation.z = Math.sin(s.clock.elapsedTime * 2.2) * 0.18; });
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, 0.2, 0]} castShadow><boxGeometry args={[0.8, 0.4, 0.5]} /><meshStandardMaterial color={WOOD.dark} /></mesh>
+      <mesh position={[0, 1.4, 0]} castShadow><boxGeometry args={[0.6, 2.0, 0.42]} /><meshStandardMaterial color={WOOD.mid} /></mesh>
+      <mesh position={[0, 1.35, 0.215]}><planeGeometry args={[0.36, 1.5]} /><meshStandardMaterial color="#120a05" transparent opacity={0.7} /></mesh>
+      <group ref={pendulum} position={[0, 2.0, 0.2]}>
+        <mesh position={[0, -0.5, 0]}><boxGeometry args={[0.015, 1.0, 0.01]} /><meshStandardMaterial color={WOOD.brass} metalness={0.8} roughness={0.25} /></mesh>
+        <mesh position={[0, -1.02, 0]}><cylinderGeometry args={[0.09, 0.09, 0.02, 20]} /><meshStandardMaterial color={WOOD.brass} metalness={0.8} roughness={0.2} /></mesh>
+      </group>
+      <mesh position={[0, 2.75, 0]} castShadow><boxGeometry args={[0.76, 0.7, 0.48]} /><meshStandardMaterial color={WOOD.dark} /></mesh>
+      <mesh position={[0, 2.78, 0.245]}><circleGeometry args={[0.24, 32]} /><meshStandardMaterial color="#efe6cf" /></mesh>
+      <mesh position={[0, 2.78, 0.247]}><ringGeometry args={[0.22, 0.24, 32]} /><meshStandardMaterial color={WOOD.brass} metalness={0.7} roughness={0.3} /></mesh>
+      <mesh position={[0, 2.82, 0.25]} rotation={[0, 0, 0.3]}><planeGeometry args={[0.014, 0.12]} /><meshBasicMaterial color="#111" /></mesh>
+      <mesh position={[0.03, 2.78, 0.25]} rotation={[0, 0, -1.2]}><planeGeometry args={[0.01, 0.17]} /><meshBasicMaterial color="#111" /></mesh>
+      <mesh position={[0, 3.18, 0]}><boxGeometry args={[0.86, 0.14, 0.52]} /><meshStandardMaterial color={WOOD.trim} /></mesh>
+    </group>
+  );
+}
+
+function Globe({ position }: { position: [number, number, number] }) {
+  const ball = useRef<THREE.Mesh>(null);
+  const [still] = useState(prefersReducedMotion);
+  const [map] = useState(() => canvasTexture(256, 128, (c) => {
+    c.fillStyle = "#c9b88a"; c.fillRect(0, 0, 256, 128);
+    c.fillStyle = "#7d6a3e";
+    for (const [x, y, rx, ry] of [[50, 45, 28, 22], [70, 85, 14, 24], [130, 40, 30, 18], [140, 80, 16, 22], [200, 50, 34, 20], [215, 95, 16, 10]]) { c.beginPath(); c.ellipse(x, y, rx, ry, 0.3, 0, Math.PI * 2); c.fill(); }
+    c.strokeStyle = "rgba(60,40,20,0.35)"; for (let i = 0; i < 256; i += 32) { c.beginPath(); c.moveTo(i, 0); c.lineTo(i, 128); c.stroke(); }
+  }));
+  useFrame((_, dt) => { if (ball.current && !still) ball.current.rotation.y += dt * 0.15; });
+  return (
+    <group position={position}>
+      {[0, 2.1, 4.2].map((a) => <mesh key={a} position={[Math.cos(a) * 0.22, 0.3, Math.sin(a) * 0.22]} rotation={[Math.sin(a) * 0.25, 0, -Math.cos(a) * 0.25]}><cylinderGeometry args={[0.03, 0.03, 0.62, 8]} /><meshStandardMaterial color={WOOD.dark} /></mesh>)}
+      <mesh position={[0, 0.62, 0]}><torusGeometry args={[0.3, 0.025, 8, 32]} /><meshStandardMaterial color={WOOD.mid} /></mesh>
+      <mesh ref={ball} position={[0, 0.92, 0]} rotation={[0.4, 0, 0]} castShadow><sphereGeometry args={[0.32, 32, 24]} /><meshStandardMaterial map={map} roughness={0.6} /></mesh>
+      <mesh position={[0, 0.92, 0]} rotation={[0, 0, 0.4]}><torusGeometry args={[0.36, 0.012, 6, 40]} /><meshStandardMaterial color={WOOD.brass} metalness={0.8} roughness={0.25} /></mesh>
+    </group>
+  );
+}
+
+// A partners desk: green leather top, drawers, a lamp, papers and a fountain pen.
+function Desk({ position, rotationY = 0 }: { position: [number, number, number]; rotationY?: number }) {
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, 0.78, 0]} castShadow receiveShadow><boxGeometry args={[2.2, 0.08, 1.1]} /><meshStandardMaterial color={WOOD.mid} roughness={0.45} /></mesh>
+      <mesh position={[0, 0.825, 0]}><boxGeometry args={[1.8, 0.012, 0.8]} /><meshStandardMaterial color="#1f4a32" roughness={0.6} /></mesh>
+      {[-0.82, 0.82].map((x) => (
+        <group key={x} position={[x, 0.38, 0]}>
+          <mesh castShadow><boxGeometry args={[0.5, 0.74, 1.0]} /><meshStandardMaterial color={WOOD.dark} /></mesh>
+          {[0.2, -0.05, -0.28].map((y) => (
+            <group key={y} position={[0, y, 0.505]}>
+              <mesh><planeGeometry args={[0.42, 0.2]} /><meshStandardMaterial color={WOOD.mid} /></mesh>
+              <mesh position={[0, 0, 0.01]}><sphereGeometry args={[0.018, 8, 8]} /><meshStandardMaterial color={WOOD.brass} metalness={0.8} roughness={0.3} /></mesh>
+            </group>
+          ))}
+        </group>
+      ))}
+      {[[-0.3, 0.1, 0.2], [0.05, -0.1, -0.15], [0.35, 0.05, 0.35]].map(([x, z, r], i) => (
+        <mesh key={i} position={[x, 0.833 + i * 0.002, z]} rotation={[-Math.PI / 2, 0, r]}><planeGeometry args={[0.3, 0.4]} /><meshStandardMaterial color="#f1ead8" roughness={0.9} /></mesh>
+      ))}
+      <mesh position={[0.15, 0.85, 0.1]} rotation={[0, 0.5, Math.PI / 2]}><cylinderGeometry args={[0.012, 0.012, 0.18, 8]} /><meshStandardMaterial color="#111" metalness={0.4} roughness={0.3} /></mesh>
+      <mesh position={[-0.7, 0.87, -0.3]}><cylinderGeometry args={[0.06, 0.07, 0.1, 16]} /><meshStandardMaterial color={WOOD.brass} metalness={0.7} roughness={0.3} /></mesh>
+      <BankersLamp position={[0.75, 0.82, -0.32]} />
+      {/* desk chair */}
+      <group position={[0, 0, -0.95]}>
+        <mesh position={[0, 0.5, 0]} castShadow><boxGeometry args={[0.65, 0.12, 0.6]} /><meshStandardMaterial color="#4a1410" roughness={0.55} /></mesh>
+        <mesh position={[0, 0.98, -0.27]} castShadow><boxGeometry args={[0.65, 0.9, 0.12]} /><meshStandardMaterial color="#4a1410" roughness={0.55} /></mesh>
+        <mesh position={[0, 0.25, 0]}><cylinderGeometry args={[0.04, 0.04, 0.45, 8]} /><meshStandardMaterial color="#222" metalness={0.6} /></mesh>
+        <mesh position={[0, 0.03, 0]}><cylinderGeometry args={[0.3, 0.3, 0.04, 16]} /><meshStandardMaterial color="#222" metalness={0.6} /></mesh>
+      </group>
+    </group>
+  );
+}
+
+function Plant({ position }: { position: [number, number, number] }) {
+  return (
+    <group position={position}>
+      <mesh position={[0, 0.3, 0]} castShadow><cylinderGeometry args={[0.28, 0.22, 0.6, 20]} /><meshStandardMaterial color="#6b3e26" roughness={0.8} /></mesh>
+      {Array.from({ length: 9 }, (_, i) => {
+        const a = (i / 9) * Math.PI * 2;
+        return (
+          <mesh key={i} position={[Math.cos(a) * 0.18, 1.0 + (i % 3) * 0.18, Math.sin(a) * 0.18]} rotation={[Math.sin(a) * 0.5, a, Math.cos(a) * 0.5]} castShadow>
+            <coneGeometry args={[0.14, 0.9, 6]} /><meshStandardMaterial color={i % 2 ? "#2f5a2a" : "#3d6e33"} roughness={0.7} />
+          </mesh>
+        );
+      })}
+    </group>
+  );
+}
+
+function Sideboard({ position, rotationY = 0 }: { position: [number, number, number]; rotationY?: number }) {
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, 0.45, 0]} castShadow><boxGeometry args={[2.0, 0.9, 0.55]} /><meshStandardMaterial color={WOOD.dark} /></mesh>
+      <mesh position={[0, 0.92, 0]}><boxGeometry args={[2.1, 0.05, 0.6]} /><meshStandardMaterial color={WOOD.light} roughness={0.4} /></mesh>
+      {[-0.5, 0.5].map((x) => <mesh key={x} position={[x, 0.45, 0.28]}><planeGeometry args={[0.85, 0.7]} /><meshStandardMaterial color={WOOD.mid} /></mesh>)}
+      <mesh position={[-0.4, 1.15, 0]} castShadow><sphereGeometry args={[0.18, 20, 16]} /><meshStandardMaterial color="#c47a2c" transparent opacity={0.75} roughness={0.1} emissive="#7a3b10" emissiveIntensity={0.3} /></mesh>
+      <mesh position={[-0.4, 1.38, 0]}><cylinderGeometry args={[0.03, 0.05, 0.12, 10]} /><meshStandardMaterial color="#e8eef0" transparent opacity={0.5} /></mesh>
+      {[0.1, 0.35].map((x) => <mesh key={x} position={[x, 1.03, 0.05]}><cylinderGeometry args={[0.07, 0.06, 0.16, 14]} /><meshStandardMaterial color="#e8eef0" transparent opacity={0.35} roughness={0.05} /></mesh>)}
+      <mesh position={[0.75, 1.0, 0]}><boxGeometry args={[0.3, 0.12, 0.22]} /><meshStandardMaterial color="#3a2416" /></mesh>
+    </group>
+  );
+}
+
+// Four paneled walls (each steps aside when the camera is behind it) and the floor.
 export default function OfficeRoom({ width, zBack, zFront, rugCenter, rugSize }: {
   width: number; zBack: number; zFront: number; rugCenter: [number, number]; rugSize: [number, number];
 }) {
   const depth = zFront - zBack;
-  const xLeft = -width / 2;
+  const xLeft = -width / 2, xRight = width / 2, zMid = (zBack + zFront) / 2;
   const floorTex = useFloorTexture([width / 4, depth / 4]);
   const backPanels = usePanelTexture([width / 1.6, 1]);
   const sidePanels = usePanelTexture([depth / 1.6, 1]);
   const rugTex = useRugTexture();
   const wallH = 5.2;
+  const wall = (len: number, map: THREE.Texture) => (
+    <>
+      <mesh position={[0, wallH / 2, 0]} receiveShadow><boxGeometry args={[len, wallH, 0.15]} /><meshStandardMaterial map={map} roughness={0.7} /></mesh>
+      <mesh position={[0, wallH - 0.1, 0.12]}><boxGeometry args={[len, 0.2, 0.12]} /><meshStandardMaterial color={WOOD.trim} /></mesh>
+      <mesh position={[0, 0.1, 0.1]}><boxGeometry args={[len, 0.2, 0.08]} /><meshStandardMaterial color={WOOD.trim} /></mesh>
+    </>
+  );
   return (
     <group>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, (zBack + zFront) / 2]} receiveShadow>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, zMid]} receiveShadow>
         <planeGeometry args={[width, depth]} />
         <meshStandardMaterial map={floorTex} roughness={0.55} />
       </mesh>
@@ -426,27 +618,46 @@ export default function OfficeRoom({ width, zBack, zFront, rugCenter, rugSize }:
         <planeGeometry args={rugSize} />
         <meshStandardMaterial map={rugTex} roughness={0.95} />
       </mesh>
-      {/* walls with crown molding and a baseboard */}
-      <mesh position={[0, wallH / 2, zBack]} receiveShadow>
-        <boxGeometry args={[width, wallH, 0.15]} /><meshStandardMaterial map={backPanels} roughness={0.7} />
-      </mesh>
-      <mesh position={[xLeft, wallH / 2, (zBack + zFront) / 2]} rotation={[0, Math.PI / 2, 0]} receiveShadow>
-        <boxGeometry args={[depth, wallH, 0.15]} /><meshStandardMaterial map={sidePanels} roughness={0.7} />
-      </mesh>
-      <mesh position={[0, wallH - 0.1, zBack + 0.12]}><boxGeometry args={[width, 0.2, 0.12]} /><meshStandardMaterial color={WOOD.trim} /></mesh>
-      <mesh position={[0, 0.1, zBack + 0.1]}><boxGeometry args={[width, 0.2, 0.08]} /><meshStandardMaterial color={WOOD.trim} /></mesh>
-      <mesh position={[xLeft + 0.1, 0.1, (zBack + zFront) / 2]}><boxGeometry args={[0.08, 0.2, depth]} /><meshStandardMaterial color={WOOD.trim} /></mesh>
 
-      <BourbonShelf position={[width / 2 - 2.4, 0, zBack + 0.1]} />
-      <Fireplace position={[xLeft + 0.25, 0, zBack + depth * 0.45]} />
-      <Sconce position={[-1.2, 3.2, zBack + 0.1]} />
-      <Bookcase position={[xLeft + 0.32, 0, zBack + 1.6]} rotationY={Math.PI / 2} />
-      <Sconce position={[xLeft + 0.1, 3.2, zBack + depth * 0.72]} rotationY={Math.PI / 2} />
-      {/* a framed painting above the fireplace */}
-      <group position={[xLeft + 0.1, 3.3, zBack + depth * 0.45]} rotation={[0, Math.PI / 2, 0]}>
-        <mesh><boxGeometry args={[1.6, 1.1, 0.06]} /><meshStandardMaterial color={WOOD.brass} metalness={0.6} roughness={0.35} /></mesh>
-        <mesh position={[0, 0, 0.035]}><planeGeometry args={[1.4, 0.9]} /><meshStandardMaterial color="#1f2f26" roughness={0.9} /></mesh>
-      </group>
+      {/* back wall: bourbon shelf, grandfather clock, portrait, sconce */}
+      <Cutaway point={[0, 0, zBack]} inward={[0, 0, 1]}>
+        <group position={[0, 0, zBack]}>{wall(width, backPanels)}</group>
+        <BourbonShelf position={[xRight - 2.4, 0, zBack + 0.1]} />
+        <GrandfatherClock position={[xLeft + 3.2, 0, zBack + 0.35]} />
+        <Painting position={[-0.4, 3.2, zBack + 0.12]} kind="portrait" size={[1.1, 1.4]} />
+        <Sconce position={[-1.6, 3.2, zBack + 0.1]} />
+        <Sconce position={[0.8, 3.2, zBack + 0.1]} />
+      </Cutaway>
+
+      {/* left wall: bookcase, fireplace with a painting above, sconce */}
+      <Cutaway point={[xLeft, 0, 0]} inward={[1, 0, 0]}>
+        <group position={[xLeft, 0, zMid]} rotation={[0, Math.PI / 2, 0]}>{wall(depth, sidePanels)}</group>
+        <Bookcase position={[xLeft + 0.32, 0, zBack + 1.6]} rotationY={Math.PI / 2} />
+        <Fireplace position={[xLeft + 0.25, 0, zBack + depth * 0.45]} />
+        <Painting position={[xLeft + 0.1, 3.4, zBack + depth * 0.45]} rotationY={Math.PI / 2} kind="hunt" />
+        <Sconce position={[xLeft + 0.1, 3.2, zBack + depth * 0.72]} rotationY={Math.PI / 2} />
+      </Cutaway>
+
+      {/* right wall: tall windows, a landscape between them */}
+      <Cutaway point={[xRight, 0, 0]} inward={[-1, 0, 0]}>
+        <group position={[xRight, 0, zMid]} rotation={[0, -Math.PI / 2, 0]}>{wall(depth, sidePanels)}</group>
+        <TallWindow position={[xRight - 0.1, 0, zBack + depth * 0.3]} rotationY={-Math.PI / 2} />
+        <TallWindow position={[xRight - 0.1, 0, zBack + depth * 0.72]} rotationY={-Math.PI / 2} />
+        <Painting position={[xRight - 0.1, 3.2, zBack + depth * 0.51]} rotationY={-Math.PI / 2} />
+      </Cutaway>
+
+      {/* front wall: sideboard and a painting */}
+      <Cutaway point={[0, 0, zFront]} inward={[0, 0, -1]}>
+        <group position={[0, 0, zFront]} rotation={[0, Math.PI, 0]}>{wall(width, backPanels)}</group>
+        <Sideboard position={[0, 0, zFront - 0.4]} rotationY={Math.PI} />
+        <Painting position={[0, 2.9, zFront - 0.1]} rotationY={Math.PI} kind="landscape" size={[2.2, 1.3]} />
+      </Cutaway>
+
+      {/* furniture, clear of the money in the middle */}
+      <Desk position={[xRight - 1.9, 0, zMid + 0.5]} rotationY={-Math.PI / 2} />
+      <Globe position={[xRight - 1.5, 0, zBack + 2.2]} />
+      <Plant position={[xRight - 0.7, 0, zFront - 0.7]} />
+      <Plant position={[xLeft + 0.7, 0, zBack + 3.2]} />
       <Armchair position={[xLeft + 1.6, 0, zFront - 1.6]} rotation={Math.PI * 0.75} />
       <SideTableWithCigars position={[xLeft + 2.8, 0, zFront - 1.2]} />
       <BankersLamp position={[xLeft + 2.55, 0.65, zFront - 1.45]} />
