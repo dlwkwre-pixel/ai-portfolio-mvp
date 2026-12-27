@@ -1949,3 +1949,16 @@ export async function getVaultTimeline(refs: string[], year: number): Promise<{ 
   });
   return { months, values };
 }
+
+// Savings goals for the vault's goal jars (Planning → Goals).
+export async function getVaultGoals(): Promise<{ id: string; name: string; target: number; current: number; year: number | null }[]> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return [];
+  const { data } = await supabase.from("planning_goals")
+    .select("id, name, target_amount, current_amount, target_year")
+    .eq("user_id", user.id).order("sort_order", { ascending: true }).limit(8);
+  return (data ?? []).filter((g) => Number(g.target_amount) > 0).map((g) => ({
+    id: g.id, name: g.name, target: Number(g.target_amount), current: Number(g.current_amount ?? 0), year: g.target_year ?? null,
+  }));
+}

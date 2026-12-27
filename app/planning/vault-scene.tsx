@@ -7,6 +7,7 @@ import * as THREE from "three";
 import OfficeRoom, { type WindowWeather } from "./vault-office";
 import { assignSlots, vaultGrid } from "./vault-layout";
 import { BillShower, Butler, FlutterBill, OfficeDog } from "./vault-life";
+import GoalJars, { type VaultGoal } from "./vault-jars";
 
 // A gentleman's office where each pile is something you own (cash bundles on walnut trays,
 // scaled to its value) or owe (oxblood leather ledger boxes by the back wall). Generic: the net worth vault passes
@@ -188,7 +189,7 @@ const labelStyle = (active: boolean): React.CSSProperties => ({
 type LabelEntry = { el: HTMLElement; anchor: THREE.Vector3; priority: () => number };
 const LabelRegistry = createContext<Map<string, LabelEntry> | null>(null);
 
-function useRegisterLabel(id: string, anchor: [number, number, number], priority: () => number) {
+export function useRegisterLabel(id: string, anchor: [number, number, number], priority: () => number) {
   const registry = useContext(LabelRegistry);
   const el = useRef<HTMLButtonElement>(null);
   const prio = useRef(priority);
@@ -416,7 +417,7 @@ function CameraRig({ target, distance }: { target: [number, number, number]; dis
   return null;
 }
 
-export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = false, focusId = null, layout = null, arranging = false, onSlotTap, newHigh = false, milestone = false, weather = null }: {
+export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = false, focusId = null, layout = null, arranging = false, onSlotTap, newHigh = false, milestone = false, weather = null, goals = [], onGoalSelect }: {
   piles: VaultPile[];
   onSelect: (p: VaultPile) => void;   // a pile (or its label) was tapped
   isPrivate: boolean;
@@ -428,6 +429,8 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
   newHigh?: boolean;                  // net worth at an all-time high: the butler brings a bourbon
   milestone?: boolean;                // crossed a round number since last visit: bills rain down
   weather?: WindowWeather | null;     // live weather outside the windows
+  goals?: VaultGoal[];                // savings goals, as jars on the back bench
+  onGoalSelect?: (g: VaultGoal) => void;
 }) {
   const [registry] = useState(() => new Map<string, LabelEntry>());
   // Phones and tablets: a lighter vault (lower resolution, no shadows, fewer particles).
@@ -499,6 +502,11 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
             // in a crowded vault only the eight biggest show full labels (the rest their name)
             fullLabel={lowPower ? assets.length <= 4 || i < 4 : assets.length <= 10 || i < 8} tint={tintByChange} focused={focusId === a.id} />
         ))}
+        {goals.length > 0 && (
+          // back wall, between the grandfather clock and the bourbon shelf
+          <GoalJars goals={goals} onSelect={(g) => onGoalSelect?.(g)}
+            center={[((-roomW / 2 + 4.0) + (roomW / 2 - 3.6)) / 2, 0, zBack + 0.5]} maxWidth={roomW - 7.6} />
+        )}
         <LabelResolver />
         {arranging && Array.from({ length: slots }, (_, i) => (
           <SlotMarker key={i} position={slotPos(i)} empty={slotIds[i] === null} onTap={() => onSlotTap?.(i)} />

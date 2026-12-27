@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import type { VaultPile } from "./vault-scene";
 import { assignSlots, centerSlot, moveTo } from "./vault-layout";
-import { getVaultLayout, saveVaultLayout, getVaultTimeline } from "./planning-actions";
+import { getVaultLayout, saveVaultLayout, getVaultTimeline, getVaultGoals } from "./planning-actions";
+import type { VaultGoal } from "./vault-jars";
+import Link from "next/link";
 import type { WeatherNow } from "@/app/api/weather/route";
 
 // The vault: a 3D office of what you own and owe. three.js loads in its own chunk after the
@@ -23,7 +25,7 @@ const VaultScene = dynamic(() => import("./vault-scene"), {
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPrivate, title = "Net worth vault", summary, hint, tintByChange = false, highWater = null, timelapse = false }: {
+export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPrivate, title = "Net worth vault", summary, hint, tintByChange = false, highWater = null, timelapse = false, showGoals = false }: {
   layoutKey: string;                  // which vault's arrangement to load/save ("networth", "portfolio:<id>")
   piles: VaultPile[];
   netWorth: number;
@@ -35,6 +37,7 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
   tintByChange?: boolean; // color stacks by gain/loss (positions)
   highWater?: number | null; // highest net worth on record: matching it brings out the butler
   timelapse?: boolean; // offer "Replay the year" (pile ids must be item-history refs)
+  showGoals?: boolean; // savings goals as jars on the back bench
 }) {
   const [focusId, setFocusId] = useState<string | null>(null);
   // Live weather outside the windows. The location is asked for once (on tap), rounded to
@@ -104,6 +107,16 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
     commit(moveTo(layout, picked, slot));
     setPicked(null);
   };
+  // Goal jars (Planning → Goals), loaded once.
+  const [goals, setGoals] = useState<VaultGoal[]>([]);
+  const [goalFocus, setGoalFocus] = useState<VaultGoal | null>(null);
+  useEffect(() => {
+    if (!showGoals) return;
+    let live = true;
+    getVaultGoals().then((g) => { if (live) setGoals(g); }).catch(() => {});
+    return () => { live = false; };
+  }, [showGoals]);
+
   // Time-lapse: the year replayed month by month from each pile's history.
   const [lapse, setLapse] = useState<{ months: string[]; values: Record<string, number[]> } | null>(null);
   const [lapseIdx, setLapseIdx] = useState(0);
@@ -187,7 +200,30 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
         <VaultScene piles={scenePiles} onSelect={tapPile} focusId={arranging ? picked : focusId}
           layout={layout} arranging={arranging} onSlotTap={tapSlot}
           newHigh={celebrate.newHigh && !lapsing} milestone={celebrate.milestone && !lapsing} weather={weather?.condition ?? null}
-          isPrivate={isPrivate} tintByChange={tintByChange} />
+          isPrivate={isPrivate} tintByChange={tintByChange}
+          goals={lapsing || arranging ? [] : goals} onGoalSelect={(g) => { setFocusId(null); setGoalFocus(g); }} />
+        {goalFocus && !arranging && !lapsing && !focused && (
+          <div style={{ position: "absolute", left: "12px", top: "12px", maxWidth: "calc(100% - 24px)", padding: "12px 14px", borderRadius: "var(--radius-md)", background: "rgba(18,11,7,0.88)", border: "1px solid rgba(201,162,74,0.45)", color: "#f4ead8", fontFamily: "var(--font-body)", boxShadow: "0 8px 24px rgba(0,0,0,0.35)" }}>
+            <div style={{ fontSize: "var(--text-xs)", fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: "#c9a24a" }}>{`Goal · ${goalFocus.name}`}</div>
+            <div style={{ fontFamily: "var(--font-mono)", fontSize: "20px", fontWeight: 700, marginTop: "2px" }}>
+              {isPrivate ? "••••" : `${money(goalFocus.current)} of ${money(goalFocus.target)}`}
+            </div>
+            <div style={{ fontSize: "var(--text-xs)", marginTop: "2px", color: "#bfae92" }}>
+              {goalFocus.current >= goalFocus.target ? "Done. The jar's full." : (() => {
+                const left = goalFocus.target - goalFocus.current;
+                const months = goalFocus.year ? Math.max(1, (goalFocus.year - new Date().getFullYear()) * 12 + (12 - new Date().getMonth())) : null;
+                return `${isPrivate ? "••••" : money(left)} to go${months ? ` · about ${isPrivate ? "••••" : money(left / months)}/mo to finish by ${goalFocus.year}` : ""}`;
+              })()}
+            </div>
+            <div style={{ display: "flex", gap: "8px", marginTop: "10px", flexWrap: "wrap" }}>
+              <Link href="/planning/goals" style={{ minHeight: "36px", display: "inline-flex", alignItems: "center", padding: "0 12px", borderRadius: "var(--radius-sm)", border: "1px solid #c9a24a", background: "#c9a24a", color: "#1a0f08", fontWeight: 700, fontSize: "var(--text-xs)", fontFamily: "var(--font-body)", textDecoration: "none" }}>Open goals</Link>
+              <button type="button" onClick={() => setGoalFocus(null)}
+                style={{ minHeight: "36px", padding: "0 12px", borderRadius: "var(--radius-sm)", border: "1px solid rgba(244,234,216,0.35)", background: "transparent", color: "#f4ead8", fontSize: "var(--text-xs)", fontFamily: "var(--font-body)", cursor: "pointer" }}>
+                Close
+              </button>
+            </div>
+          </div>
+        )}
         {lapsing && lapse && (
           <div aria-live="polite" style={{ position: "absolute", left: "12px", right: "12px", bottom: "12px", padding: "10px 14px", borderRadius: "var(--radius-md)", background: "rgba(18,11,7,0.88)", border: "1px solid rgba(201,162,74,0.45)", color: "#f4ead8", fontFamily: "var(--font-body)", display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
             <div style={{ flex: "1 1 160px" }}>
