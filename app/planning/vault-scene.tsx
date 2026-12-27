@@ -135,7 +135,6 @@ const billFace = (): THREE.Texture | null => getBillMaterials()[2]?.map ?? null;
 
 const compact = (n: number) => n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `$${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : `$${Math.round(n)}`;
 const GAIN = new THREE.Color("#a8f0bb"), LOSS = new THREE.Color("#ffb0a2"), BASE_CASH = new THREE.Color("#ffffff");
-const UP = new THREE.Color("#4fd07f"), DOWN = new THREE.Color("#e0574c");
 
 // Cash tinted by gain (greener) or loss (redder); a 30% move is the full tint.
 function cashColor(change: number | null | undefined, tint: boolean): THREE.Color {
@@ -340,40 +339,61 @@ function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, fullL
 }) {
   const ref = useRef<THREE.InstancedMesh>(null);
   const billsRef = useRef<THREE.InstancedMesh>(null);
+  // Bundles added since the last size (a month of the replay) fade in from clear to full
+  // color in their own mesh, then join the pile.
+  const freshRef = useRef<THREE.InstancedMesh>(null);
+  const prevCount = useRef<number | null>(null);
+  const fade = useRef<{ to: number; t0: number | null } | null>(null);
   const day = pile.dayChange ?? 0;
-  const pulse = Math.abs(day) >= 1 ? (day > 0 ? UP : DOWN) : null;
-  const { group, hovered, still, hoverProps } = useRiseAndHover(delay);
-  const born = useRef<number | null>(null);
-  // Moved today: the bills glow and breathe three times once the pile is up, then settle.
+  const { group, hovered, hoverProps } = useRiseAndHover(delay);
   useFrame((state) => {
-    const mats = ref.current?.material;
-    if (!pulse || !Array.isArray(mats)) return;
-    if (born.current === null) born.current = state.clock.elapsedTime;
-    const p = state.clock.elapsedTime - born.current - delay - 0.7;
-    const breath = still || p < 0 ? 0 : p < 3.6 ? 0.45 * Math.max(0, Math.sin((p / 1.2) * Math.PI)) : 0;
-    for (const m of mats as THREE.MeshStandardMaterial[]) { m.emissive.copy(pulse); m.emissiveIntensity = hovered ? 0.35 : breath; }
+    const f = fade.current, main = ref.current, fresh = freshRef.current;
+    if (!f || !main || !fresh) return;
+    if (f.t0 === null) f.t0 = state.clock.elapsedTime;
+    const k = Math.min(1, (state.clock.elapsedTime - f.t0) / 0.55);
+    const mats = fresh.material;
+    if (Array.isArray(mats)) for (const m of mats) m.opacity = k * k * (3 - 2 * k);
+    if (k >= 1) { main.count = f.to; fresh.count = 0; fade.current = null; }
   });
   const spots = useMemo(() => bundlePositions(count), [count]);
   const mess = useMemo(() => (messy ? messyLayout(count, pile.id) : null), [messy, count, pile.id]);
   const color = useMemo(() => cashColor(pile.change, tint), [pile.change, tint]);
   const pallets = Math.max(1, Math.ceil(count / PER_PALLET));
   useLayoutEffect(() => {
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
-    if (mess) {
-      mess.bundles.forEach((b, i) => { m.compose(b.p, b.q, one); ref.current?.setMatrixAt(i, m); });
+    const main = ref.current, fresh = freshRef.current;
+    if (!main) return;
+    const q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
+    const mats: THREE.Matrix4[] = mess
+      ? mess.bundles.map((b) => new THREE.Matrix4().compose(b.p, b.q, one))
+      // Hand-stacked, not machine-perfect: each bundle a few degrees and millimeters off.
+      : spots.map((p, i) => {
+        const j = Math.sin(i * 12.9898) * 43758.5453; const r = j - Math.floor(j);
+        q.setFromAxisAngle(up, (r - 0.5) * 0.09);
+        return new THREE.Matrix4().compose(new THREE.Vector3(p.x + (r - 0.5) * 0.02, p.y, p.z + (0.5 - r) * 0.015), q, one);
+      });
+    mats.forEach((m, i) => main.setMatrixAt(i, m));
+    main.instanceMatrix.needsUpdate = true;
+    if (mess && billsRef.current) {
+      const m = new THREE.Matrix4();
       mess.bills.forEach((b, i) => { m.compose(b.p, b.q, one); billsRef.current?.setMatrixAt(i, m); });
-      if (ref.current) { ref.current.instanceMatrix.needsUpdate = true; ref.current.computeBoundingSphere(); ref.current.computeBoundingBox(); }
-      if (billsRef.current) billsRef.current.instanceMatrix.needsUpdate = true;
-      return;
+      billsRef.current.instanceMatrix.needsUpdate = true;
     }
-    // Hand-stacked, not machine-perfect: each bundle a few degrees and millimeters off.
-    spots.forEach((p, i) => {
-      const j = Math.sin(i * 12.9898) * 43758.5453; const r = j - Math.floor(j);
-      q.setFromAxisAngle(up, (r - 0.5) * 0.09);
-      m.compose(new THREE.Vector3(p.x + (r - 0.5) * 0.02, p.y, p.z + (0.5 - r) * 0.015), q, one);
-      ref.current?.setMatrixAt(i, m);
-    });
-    if (ref.current) { ref.current.instanceMatrix.needsUpdate = true; ref.current.computeBoundingSphere(); ref.current.computeBoundingBox(); }
+    const n = mats.length, prev = prevCount.current;
+    prevCount.current = n;
+    if (prev !== null && n > prev && fresh) {
+      // the new ones: drawn faded in their own mesh until the fade finishes
+      for (let i = prev; i < n; i++) fresh.setMatrixAt(i - prev, mats[i]);
+      fresh.instanceMatrix.needsUpdate = true;
+      fresh.count = n - prev;
+      main.count = prev;
+      // (the fade's first frame sets their opacity to 0)
+      fade.current = { to: n, t0: null };
+    } else {
+      main.count = Math.max(1, n);
+      if (fresh) fresh.count = 0;
+      fade.current = null;
+    }
+    main.computeBoundingSphere(); main.computeBoundingBox();
   }, [spots, mess]);
   // Each pile gets its own copy of the bill materials (so tint and glow stay per pile).
   useLayoutEffect(() => {
@@ -381,7 +401,9 @@ function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, fullL
     const mats = getBillMaterials().map((m) => { const c = m.clone(); c.color.copy(color); return c; });
     ref.current.material = mats;
     if (billsRef.current) billsRef.current.material = mats;
-    return () => mats.forEach((m) => m.dispose());
+    const faded = mats.map((m) => { const c = m.clone(); c.transparent = true; c.opacity = 0; return c; });
+    if (freshRef.current) freshRef.current.material = faded;
+    return () => { mats.forEach((m) => m.dispose()); faded.forEach((m) => m.dispose()); };
   }, [color, messy]);
   const top = mess ? mess.top : 0.16 + Math.min(LAYERS, Math.ceil(Math.min(count, PER_PALLET) / PER_LAYER)) * (BUNDLE.h + 0.01);
   const spanX = mess ? 1.2 : (Math.min(pallets, 2) - 1) * (PALLET_SIZE + 0.15);
@@ -396,8 +418,13 @@ function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, fullL
           <Pallet key={k} position={[(k % 2) * (PALLET_SIZE + 0.15), 0, Math.floor(k / 2) * (PALLET_SIZE + 0.15)]}
             size={count < PER_ROW ? [count * (BUNDLE.w + 0.02) + 0.16, 0.4] : [PALLET_SIZE, PALLET_SIZE]} />
         ))}
-        <instancedMesh ref={ref} args={[undefined, undefined, Math.max(1, count)]} castShadow
+        {/* sized for the biggest pile once; how many are drawn is set in the layout effect */}
+        <instancedMesh ref={ref} args={[undefined, undefined, PER_PALLET * 4]} castShadow
           // down today: the stack sags a little
+          scale={[1, day <= -1 ? 0.95 : 1, 1]} rotation={[0, 0, day <= -1 ? 0.02 : 0]}>
+          <boxGeometry args={[BUNDLE.w, BUNDLE.h, BUNDLE.d]} />
+        </instancedMesh>
+        <instancedMesh ref={freshRef} args={[undefined, undefined, PER_PALLET * 4]} raycast={noRaycast}
           scale={[1, day <= -1 ? 0.95 : 1, 1]} rotation={[0, 0, day <= -1 ? 0.02 : 0]}>
           <boxGeometry args={[BUNDLE.w, BUNDLE.h, BUNDLE.d]} />
         </instancedMesh>
@@ -495,29 +522,44 @@ function SlotMarker({ position, empty, onTap }: { position: [number, number, num
 // Glides the camera to center on the focused pile (or back to the whole room), then lets go
 // so dragging stays free.
 function CameraRig({ target, distance }: { target: [number, number, number]; distance: number }) {
-  const { camera, controls, size } = useThree() as unknown as { camera: THREE.PerspectiveCamera; controls: { target: THREE.Vector3; update: () => void } | null; size: { width: number; height: number } };
+  const { camera, controls, size } = useThree() as unknown as {
+    camera: THREE.PerspectiveCamera; size: { width: number; height: number };
+    controls: { target: THREE.Vector3; update: () => void; maxDistance?: number; addEventListener?: (t: string, f: () => void) => void; removeEventListener?: (t: string, f: () => void) => void } | null;
+  };
   // A tall, narrow (portrait phone) view sees less of the room sideways: back the camera off.
   const aspect = size.width / Math.max(1, size.height);
   const fit = aspect < 1.2 ? Math.min(2.1, 1.25 / aspect) : 1;
   const moving = useRef(true);
+  const startedAt = useRef<number | null>(null);
   const [goal] = useState(() => new THREE.Vector3());
   const [dir] = useState(() => new THREE.Vector3());
-  useEffect(() => { moving.current = true; }, [target[0], target[1], target[2], distance, fit]); // eslint-disable-line react-hooks/exhaustive-deps
-  useFrame(() => {
+  useEffect(() => { moving.current = true; startedAt.current = null; }, [target[0], target[1], target[2], distance, fit]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The moment the person drags or zooms, the glide lets go: their camera, not ours.
+  useEffect(() => {
+    if (!controls?.addEventListener) return;
+    const stop = () => { moving.current = false; };
+    controls.addEventListener("start", stop);
+    return () => controls.removeEventListener?.("start", stop);
+  }, [controls]);
+  useFrame((state) => {
     if (!controls || !moving.current) return;
+    if (startedAt.current === null) startedAt.current = state.clock.elapsedTime;
+    // never chase forever (a distance past the zoom limit can't be reached)
+    if (state.clock.elapsedTime - startedAt.current > 2.5) { moving.current = false; return; }
     goal.set(...target);
     controls.target.lerp(goal, 0.08);
     dir.copy(camera.position).sub(controls.target);
     const d = dir.length();
-    dir.setLength(d + (distance * fit - d) * 0.08);
+    const want = Math.min(distance * fit, (controls.maxDistance ?? Infinity) - 0.1);
+    dir.setLength(d + (want - d) * 0.08);
     camera.position.copy(controls.target).add(dir);
     controls.update();
-    if (controls.target.distanceTo(goal) < 0.02 && Math.abs(d - distance * fit) < 0.05) moving.current = false;
+    if (controls.target.distanceTo(goal) < 0.02 && Math.abs(d - want) < 0.05) moving.current = false;
   });
   return null;
 }
 
-export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = false, focusId = null, layout = null, arranging = false, onSlotTap, newHigh = false, milestone = false, weather = null, goals = [], onGoalSelect, messy = false, scaleMax = null }: {
+export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = false, focusId = null, layout = null, arranging = false, onSlotTap, newHigh = false, milestone = false, weather = null, goals = [], onGoalSelect, messy = false, scaleMax = null, showLabels = false }: {
   piles: VaultPile[];
   onSelect: (p: VaultPile) => void;   // a pile (or its label) was tapped
   isPrivate: boolean;
@@ -532,6 +574,7 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
   goals?: VaultGoal[];                // savings goals, as jars on the back bench
   messy?: boolean;                    // cash strewn across the floor instead of on pallets
   scaleMax?: number | null;           // hold the money scale (time-lapse): one bundle = same $ every frame
+  showLabels?: boolean;               // every pile's tag up (time-lapse), not just on hover
   onGoalSelect?: (g: VaultGoal) => void;
 }) {
   const [registry] = useState(() => new Map<string, LabelEntry>());
@@ -592,7 +635,7 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
       <OfficeRoom width={roomW} zBack={zBack} zFront={zFront} hour={hour} weather={weather} isPrivate={isPrivate} lowPower={lowPower}
         ledger={debts.map((d) => ({ label: d.label, value: d.value }))}
         rugCenter={[0, rows * cell / 2 - cell / 2]} rugSize={[Math.max(6, cols * cell + 1), Math.max(5, rows * cell + 1)]} />
-      {!lowPower && <ContactShadows position={[0, 0.012, (zBack + zFront) / 2]} scale={Math.max(roomW, zFront - zBack)} far={3} blur={2.4} opacity={0.6} resolution={512} color="#000000" />}
+      {!lowPower && <ContactShadows key={`${messy ? "m" : "t"}-${assets.map((a) => Math.round(a.value / unit)).join(".")}`} frames={150} position={[0, 0.012, (zBack + zFront) / 2]} scale={Math.max(roomW, zFront - zBack)} far={3} blur={2.4} opacity={0.6} resolution={512} color="#000000" />}
       <LabelRegistry.Provider value={registry}>
         {debts.map((d, i) => d.kind === "card" ? (
           <GiantCard key={d.id} pile={d} position={debtSpots[i]} size={cardSize(d.value)} onSelect={onSelect} isPrivate={isPrivate}
@@ -603,7 +646,7 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
             position={assetSpots[i]} onSelect={onSelect} isPrivate={isPrivate} delay={0.15 + i * 0.09}
             // in a crowded vault only the eight biggest show full labels (the rest their name)
             fullLabel={lowPower ? assets.length <= 4 || i < 4 : assets.length <= 10 || i < 8} tint={tintByChange} focused={focusId === a.id}
-            messy={messy} labelsAlways={arranging} />
+            messy={messy} labelsAlways={arranging || showLabels} />
         ))}
         {goals.length > 0 && (
           // back wall, between the grandfather clock and the bourbon shelf

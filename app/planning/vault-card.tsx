@@ -155,7 +155,7 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
         if (i >= lapse.months.length - 1) { setLapseState("paused"); return i; }
         return i + 1;
       });
-    }, 1100);
+    }, 700);
     return () => clearInterval(t);
   }, [lapseState, lapse]);
   const lapsing = lapseState === "playing" || lapseState === "paused";
@@ -249,7 +249,7 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
         <VaultScene piles={scenePiles} onSelect={tapPile} focusId={arranging ? picked : focusId}
           layout={layout} arranging={arranging} onSlotTap={tapSlot}
           newHigh={celebrate.newHigh && !lapsing} milestone={celebrate.milestone && !lapsing} weather={weather?.condition ?? null}
-          isPrivate={isPrivate} tintByChange={tintByChange} messy={messy} scaleMax={lapseMax}
+          isPrivate={isPrivate} tintByChange={tintByChange} messy={messy} scaleMax={lapseMax} showLabels={lapsing}
           goals={lapsing || arranging ? [] : goals} onGoalSelect={(g) => { setFocusId(null); setGoalFocus(g); }} />
         {goalFocus && !arranging && !lapsing && !focused && (
           <div style={{ position: "absolute", left: "12px", top: "12px", maxWidth: "calc(100% - 24px)", padding: "12px 14px", borderRadius: "var(--radius-md)", background: "rgba(18,11,7,0.88)", border: "1px solid rgba(201,162,74,0.45)", color: "#f4ead8", fontFamily: "var(--font-body)", boxShadow: "0 8px 24px rgba(0,0,0,0.35)" }}>
