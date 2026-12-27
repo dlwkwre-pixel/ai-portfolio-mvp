@@ -24,6 +24,7 @@ type Profile = {
   bonus_month?: number | null;
   bonus_start?: string | null;
   bonus_includes_401k?: boolean | null;
+  bonus_fed_withholding_pct?: number | null;
 };
 
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
@@ -42,6 +43,7 @@ export default function BonusSection({ profile }: { profile: Profile }) {
   const [month, setMonth] = useState(profile.bonus_month ?? 12);
   const [start, setStart] = useState((profile.bonus_start ?? "").slice(0, 7));
   const [with401k, setWith401k] = useState(profile.bonus_includes_401k ?? true);
+  const [fedPct, setFedPct] = useState(profile.bonus_fed_withholding_pct != null ? String(profile.bonus_fed_withholding_pct) : "22");
   const [pending, startTransition] = useTransition();
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
 
@@ -56,6 +58,7 @@ export default function BonusSection({ profile }: { profile: Profile }) {
     includes401k: with401k,
     isRoth: profile.k401_is_roth ?? false,
     stateRate: Number.isFinite(stateRate) ? stateRate : 0,
+    fedRate: Number.isFinite(Number(fedPct)) && fedPct.trim() !== "" ? Number(fedPct) / 100 : null,
   });
 
   function save() {
@@ -65,6 +68,8 @@ export default function BonusSection({ profile }: { profile: Profile }) {
     fd.set("bonus_month", String(month));
     fd.set("bonus_start", start ? `${start}-01` : "");
     fd.set("bonus_includes_401k", String(with401k));
+    // 22% is the flat supplemental rate: saving it as "default" keeps the field empty.
+    fd.set("bonus_fed_withholding_pct", fedPct.trim() === "" || Number(fedPct) === 22 ? "" : String(Number(fedPct)));
     startTransition(async () => {
       const res = await upsertBonusSettings(fd);
       setMsg(res.error ? { text: res.error, ok: false } : { text: "Saved. Cash Flow will expect it in its payout month.", ok: true });
@@ -92,6 +97,10 @@ export default function BonusSection({ profile }: { profile: Profile }) {
           </select>
         </label>
         <label style={labelStyle}>
+          Federal withholding %
+          <input inputMode="decimal" value={fedPct} onChange={(e) => setFedPct(e.target.value)} style={{ ...fieldStyle, fontFamily: "var(--font-mono)" }} />
+        </label>
+        <label style={labelStyle}>
           Starting
           <input type="month" value={start} onChange={(e) => setStart(e.target.value)} style={fieldStyle} />
         </label>
@@ -105,7 +114,7 @@ export default function BonusSection({ profile }: { profile: Profile }) {
           {"About "}<strong style={{ fontFamily: "var(--font-mono)", color: "var(--text-primary)" }}>{money(est.takeHome)}</strong>
           {` take-home from a ${money(est.gross)} bonus in ${MONTH_NAMES[month - 1]}`}
           {est.k401 > 0 ? ` (${money(est.k401)} to your 401(k), ${money(est.taxes)} withheld)` : ` (${money(est.taxes)} withheld)`}
-          {". Employers withhold bonuses at a flat 22% federal rate, so your tax refund may differ."}
+          {`. Federal withholding at ${Number(fedPct) || 22}%: most payrolls use a flat 22%, some take more (check your bonus paystub's federal line ÷ gross). Your tax refund settles the difference.`}
         </div>
       )}
       <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>

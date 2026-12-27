@@ -48,6 +48,7 @@ export type FinancialProfile = {
   bonus_month?: number | null;
   bonus_start?: string | null;
   bonus_includes_401k?: boolean | null;
+  bonus_fed_withholding_pct?: number | null;
   updated_at: string;
   // Home owner-mover mode
   is_homeowner: boolean;
@@ -213,13 +214,19 @@ export async function upsertBonusSettings(formData: FormData): Promise<{ error?:
   if (!Number.isFinite(pct) || pct < 0 || pct > 500) return { error: "Enter a bonus between 0% and 500%." };
   if (!Number.isInteger(month) || month < 1 || month > 12) return { error: "Pick the month it's paid." };
   if (startRaw && !/^\d{4}-\d{2}-01$/.test(startRaw)) return { error: "Pick a starting month." };
+  const rateRaw = String(formData.get("bonus_fed_withholding_pct") ?? "").trim();
+  const rate = rateRaw === "" ? null : Number(rateRaw);
+  if (rate !== null && (!Number.isFinite(rate) || rate < 0 || rate > 60)) return { error: "Enter a withholding rate between 0% and 60%." };
   const { error } = await supabase.from("financial_profiles").upsert({
     user_id: user.id, bonus_pct: pct, bonus_month: month, bonus_start: startRaw || null,
     bonus_includes_401k: String(formData.get("bonus_includes_401k") ?? "true") === "true",
+    bonus_fed_withholding_pct: rate,
     updated_at: new Date().toISOString(),
   }, { onConflict: "user_id" });
   if (error) {
-    return { error: /bonus_/.test(error.message) ? "Bonus settings need a one-time database update (supabase/profile-bonus.sql)." : error.message };
+    return { error: /bonus_fed_withholding/.test(error.message)
+      ? "The withholding rate needs a one-time database update (supabase/profile-bonus-withholding.sql)."
+      : /bonus_/.test(error.message) ? "Bonus settings need a one-time database update (supabase/profile-bonus.sql)." : error.message };
   }
   revalidatePath("/planning");
   return {};

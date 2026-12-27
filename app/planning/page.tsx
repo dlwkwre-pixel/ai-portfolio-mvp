@@ -283,6 +283,7 @@ export default async function PlanningPage({
         bonus_month: profileData.bonus_month ?? null,
         bonus_start: profileData.bonus_start ?? null,
         bonus_includes_401k: profileData.bonus_includes_401k ?? null,
+        bonus_fed_withholding_pct: profileData.bonus_fed_withholding_pct != null ? Number(profileData.bonus_fed_withholding_pct) : null,
         k401_current_balance: profileData.k401_current_balance != null ? Number(profileData.k401_current_balance) : null,
         pay_frequency: profileData.pay_frequency ?? null,
         emergency_fund_months: profileData.emergency_fund_months != null ? Number(profileData.emergency_fund_months) : null,

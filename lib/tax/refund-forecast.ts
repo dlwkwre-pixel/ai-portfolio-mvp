@@ -86,7 +86,7 @@ export function forecastRefund(args: {
   stub: PaystubInputs;
   salaryAnnual: number;          // current salary; sets the default gross per check
   k401Pct: number;               // Traditional (pre-tax) 401(k) % of pay; 0 for Roth
-  bonus: { gross: number; month: number; includes401k: boolean } | null;  // this year's bonus, if any
+  bonus: { gross: number; month: number; includes401k: boolean; fedRate?: number | null } | null;  // this year's bonus, if any
   investments: { shortTerm: number; longTerm: number; dividends: number };
 }): RefundForecast {
   const { filing, stub } = args;
@@ -114,7 +114,7 @@ export function forecastRefund(args: {
     && (stubMonth < args.bonus.month || (stubMonth === args.bonus.month && !stub.bonusOnStub));
   const bonusGross = bonusAhead ? args.bonus!.gross : 0;
   const bonusPreTax = bonusAhead && args.bonus!.includes401k ? k401 * bonusGross : 0;
-  const bonusWithheld = (bonusGross - bonusPreTax) * SUPPLEMENTAL_FEDERAL_RATE;
+  const bonusWithheld = (bonusGross - bonusPreTax) * (args.bonus?.fedRate ?? SUPPLEMENTAL_FEDERAL_RATE);
 
   const wages = Math.max(0, stub.ytdGross - stub.ytdPreTax) + n * (gross - preTax) + (bonusGross - bonusPreTax);
 

@@ -91,7 +91,7 @@ export type RefundSetup = {
   saved: (PaystubInputs & { savedAt?: string }) | null;
   salaryAnnual: number;
   k401Pct: number;              // Traditional 401(k) %, 0 if Roth/none
-  bonus: { gross: number; month: number; includes401k: boolean } | null;
+  bonus: { gross: number; month: number; includes401k: boolean; fedRate?: number | null } | null;
   interestEstimate: number | null;  // full-year bank interest, from linked-account deposits
   defaultFrequency: PayFrequency;
 };
@@ -508,7 +508,10 @@ export default async function TaxPage({
       saved,
       salaryAnnual,
       k401Pct: fp?.has_401k && !fp?.k401_is_roth ? Number(fp?.k401_contribution_pct ?? 0) : 0,
-      bonus: bonusThisYear ? { gross: salaryAnnual * bonusPct / 100, month: bonusMonth, includes401k: fp?.bonus_includes_401k ?? true } : null,
+      bonus: bonusThisYear ? {
+        gross: salaryAnnual * bonusPct / 100, month: bonusMonth, includes401k: fp?.bonus_includes_401k ?? true,
+        fedRate: fp?.bonus_fed_withholding_pct != null ? Number(fp.bonus_fed_withholding_pct) / 100 : null,
+      } : null,
       interestEstimate: interestMonths.size > 0 ? Math.round(interestTotal / interestMonths.size * 12) : null,
       defaultFrequency: freq in PAY_PERIODS ? (freq as PayFrequency) : "biweekly",
     };

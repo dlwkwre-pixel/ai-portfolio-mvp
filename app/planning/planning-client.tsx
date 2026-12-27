@@ -3361,6 +3361,7 @@ export default function PlanningClient({
       includes401k: profile.bonus_includes_401k ?? true,
       isRoth: profile.k401_is_roth ?? false,
       stateRate: Number.isFinite(stateRate) ? stateRate : 0,
+      fedRate: profile.bonus_fed_withholding_pct != null ? profile.bonus_fed_withholding_pct / 100 : null,
     }).takeHome;
     const start = profile.bonus_start ? Number(profile.bonus_start.slice(0, 4)) * 12 + (Number(profile.bonus_start.slice(5, 7)) - 1) : 0;
     return { net, month: profile.bonus_month, startPeriod: start };
