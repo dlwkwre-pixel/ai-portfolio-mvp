@@ -42,6 +42,17 @@ const LIMITS: Record<number, ContributionLimits> = {
     simple: 17_000, simpleCatchUp: 4_000,
     rothPhaseOut: { single: [153_000, 168_000], married_filing_jointly: [242_000, 252_000] },
   },
+  // IR-2026-136 / Notice 2026-66 (Nov 12, 2026), verified 2026-12-27:
+  // https://irs.gov/newsroom/401k-limit-increases-to-25500-for-2027-ira-limit-remains-7500
+  // SIMPLE catch-up not found in the release summaries — carried from 2026 until checked.
+  2027: {
+    year: 2027,
+    ira: 7_500, iraCatchUp: 1_100,
+    k401: 25_500, k401CatchUp: 8_500, k401SuperCatchUp: 11_750,
+    hsaSelf: 4_500, hsaFamily: 9_000, hsaCatchUp: 1_000,
+    simple: 17_500, simpleCatchUp: 4_000,
+    rothPhaseOut: { single: [158_000, 173_000], married_filing_jointly: [250_000, 260_000] },
+  },
 };
 
 // Returns the limits for the given year, falling back to the most recent table we have

@@ -11,6 +11,7 @@ import PageTutorial from "@/app/components/page-tutorial";
 import InfoTooltip from "@/app/components/info-tooltip";
 import RefundForecastCard from "./refund-forecast-card";
 import TaxPacket from "./tax-packet";
+import ResetChecklist from "./reset-checklist";
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -935,6 +936,19 @@ export default function TaxClient({ data }: { data: TaxPageData }) {
                 </div>
               )}
             </SectionCard>
+
+            {/* ── NEW-YEAR RESET (Nov–Apr): 401(k) room, IRA deadline, W-4, Roth, forms ── */}
+            {(() => {
+              const m = new Date().getMonth() + 1, cy = new Date().getFullYear();
+              const resetYear = m >= 11 ? cy + 1 : cy;
+              if (!(m >= 11 || m <= 4) || selectedYear !== resetYear - 1) return null;
+              return (
+                <ResetChecklist resetYear={resetYear} refund={data.refund} filing={(taxProfile?.filingStatus as FilingStatus) ?? "single"}
+                  contributions={data.retirementContributions}
+                  investments={{ shortTerm: stcgNet + unknownLots.reduce((s, l) => s + l.gainLoss, 0), longTerm: ltcgNet, dividends: dividendIncome }}
+                  onOpenPacket={() => setPacketOpen(true)} />
+              );
+            })()}
 
             {/* ── REFUND FORECAST (paystub YTD + rest of the year) ── */}
             {data.refund && (taxProfile?.incomeType ?? "w2") !== "self_employed" && (
