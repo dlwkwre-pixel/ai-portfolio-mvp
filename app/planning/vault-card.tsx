@@ -21,7 +21,7 @@ const VaultScene = dynamic(() => import("./vault-scene"), {
 
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
 
-export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPrivate, title = "Net worth vault", summary, hint, tintByChange = false }: {
+export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPrivate, title = "Net worth vault", summary, hint, tintByChange = false, highWater = null }: {
   layoutKey: string;                  // which vault's arrangement to load/save ("networth", "portfolio:<id>")
   piles: VaultPile[];
   netWorth: number;
@@ -31,8 +31,26 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
   summary?: string;   // replaces the "owned / owed" line
   hint?: string;      // replaces the how-to line under the scene
   tintByChange?: boolean; // color stacks by gain/loss (positions)
+  highWater?: number | null; // highest net worth on record: matching it brings out the butler
 }) {
   const [focusId, setFocusId] = useState<string | null>(null);
+  // Moments: the butler at an all-time high (once per visit), a shower of bills when the
+  // total crossed a $25k mark since this device last opened the vault.
+  const [celebrate] = useState(() => {
+    if (typeof window === "undefined") return { newHigh: false, milestone: false };
+    let milestone = false, newHigh = false;
+    try {
+      const key = `bt-vault-seen:${layoutKey}`;
+      const last = Number(localStorage.getItem(key));
+      if (last > 0 && Math.floor(netWorth / 25000) > Math.floor(last / 25000)) milestone = true;
+      localStorage.setItem(key, String(netWorth));
+      if (highWater != null && netWorth > 0 && netWorth >= highWater - 1 && !sessionStorage.getItem(`bt-vault-butler:${layoutKey}`)) {
+        newHigh = true;
+        sessionStorage.setItem(`bt-vault-butler:${layoutKey}`, "1");
+      }
+    } catch { /* storage blocked: no celebrations, nothing breaks */ }
+    return { newHigh, milestone };
+  });
   // The user's arrangement of piles (saved to their account) and the arrange mode.
   const [saved, setSaved] = useState<(string | null)[] | null>(null);
   const [arranging, setArranging] = useState(false);
@@ -92,6 +110,7 @@ export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPriv
       <div style={{ position: "relative", height: "min(460px, 64vh)", background: "var(--dark-panel)", touchAction: "none" }}>
         <VaultScene piles={piles} onSelect={tapPile} focusId={arranging ? picked : focusId}
           layout={layout} arranging={arranging} onSlotTap={tapSlot}
+          newHigh={celebrate.newHigh} milestone={celebrate.milestone}
           isPrivate={isPrivate} tintByChange={tintByChange} />
         {arranging && (
           <div style={{ position: "absolute", left: "12px", top: "12px", right: "12px", padding: "10px 12px", borderRadius: "var(--radius-md)", background: "rgba(18,11,7,0.88)", border: "1px solid rgba(201,162,74,0.45)", color: "#f4ead8", fontFamily: "var(--font-body)", fontSize: "var(--text-xs)", display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>

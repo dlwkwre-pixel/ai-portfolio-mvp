@@ -268,7 +268,9 @@ function Embers({ count = 24, still }: { count?: number; still: boolean }) {
       p.age += dt;
       if (p.age > 2.2) { p.age = 0; p.x = (p.x + 0.37) % 1 - 0.5; }
       arr[i * 3] = p.x * 0.7 + Math.sin(p.age * 4 + i) * 0.05;
-      arr[i * 3 + 1] = 0.3 + p.age * 0.45;
+      // every few seconds a handful pop and leap higher
+      const pop = Math.floor((p.age + i) / 2.2) % 5 === 0 && i % 4 === 0;
+      arr[i * 3 + 1] = 0.3 + p.age * (pop ? 1.1 : 0.45);
       arr[i * 3 + 2] = Math.cos(p.age * 3 + i) * 0.06;
     });
     attr.needsUpdate = true;
@@ -294,8 +296,29 @@ function useBrickTexture() {
   return tex;
 }
 
+// A candle that burns down over a few minutes, then is replaced with a fresh one.
+function Candle({ seed, flame, still }: { seed: number; flame: THREE.Texture; still: boolean }) {
+  const wax = useRef<THREE.Mesh>(null);
+  const tip = useRef<THREE.Group>(null);
+  useFrame((s) => {
+    if (still || !wax.current || !tip.current) return;
+    const life = ((s.clock.elapsedTime + Math.abs(seed) * 40) % 240) / 240; // a 4-minute candle
+    const h = 0.18 * (1 - life * 0.7);
+    wax.current.scale.y = h / 0.18;
+    wax.current.position.y = 0.29 + h / 2;
+    tip.current.position.y = 0.29 + h + 0.05;
+  });
+  return (
+    <>
+      <mesh ref={wax} position={[0, 0.38, 0]}><cylinderGeometry args={[0.025, 0.025, 0.18, 10]} /><meshStandardMaterial color="#f2ead6" /></mesh>
+      <group ref={tip} position={[0, 0.52, 0]}><Flame position={[0, 0, 0]} height={0.1} seed={seed * 3} map={flame} still={still} /></group>
+    </>
+  );
+}
+
 function Fireplace({ position }: { position: [number, number, number] }) {
   const light = useRef<THREE.PointLight>(null);
+  const logs = useRef<THREE.Group>(null);
   const [still] = useState(prefersReducedMotion);
   const flame = useFlameTexture();
   const bricks = useBrickTexture();
@@ -303,6 +326,15 @@ function Fireplace({ position }: { position: [number, number, number] }) {
     if (still || !light.current) return;
     const t = s.clock.elapsedTime;
     light.current.intensity = 9 * (0.85 + Math.sin(t * 5.3) * 0.08 + Math.sin(t * 11.7) * 0.05 + Math.sin(t * 23.1) * 0.03);
+    // the light source dances a little, so the firelight on the room wavers
+    light.current.position.x = Math.sin(t * 3.7) * 0.12;
+    light.current.position.y = 0.7 + Math.sin(t * 5.9) * 0.06;
+    // every so often the logs settle with a small shift
+    if (logs.current) {
+      const settle = Math.floor(t / 17);
+      logs.current.rotation.y += ((settle % 3) * 0.04 - logs.current.rotation.y) * 0.03;
+      logs.current.position.y += (-(settle % 2) * 0.015 - logs.current.position.y) * 0.03;
+    }
   });
   const stone = { color: "#6b625a", roughness: 0.85 };
   return (
@@ -320,12 +352,14 @@ function Fireplace({ position }: { position: [number, number, number] }) {
       <mesh position={[0.75, 0.7, 0.05]} rotation={[0, -Math.PI / 2, 0]}><planeGeometry args={[0.4, 1.4]} /><meshStandardMaterial map={bricks} roughness={0.95} /></mesh>
       {/* iron grate and logs, glowing underneath */}
       <mesh position={[0, 0.16, 0.05]}><boxGeometry args={[1.0, 0.04, 0.35]} /><meshStandardMaterial color="#1a1a1a" metalness={0.6} roughness={0.5} /></mesh>
+      <group ref={logs}>
       {[[-0.15, 0.25, 0.05, 0.2], [0.18, 0.27, 0.02, -0.25], [0.0, 0.4, 0.04, 1.4]].map(([x, y, z, rot], i) => (
         <group key={i} position={[x, y, z]} rotation={[0, rot, Math.PI / 2]}>
           <mesh castShadow><cylinderGeometry args={[0.08, 0.09, 0.85, 12]} /><meshStandardMaterial color="#3b2416" roughness={0.95} /></mesh>
           <mesh scale={[1.04, 0.7, 1.04]} position={[0.02, 0, 0]}><cylinderGeometry args={[0.08, 0.09, 0.85, 12, 1, true]} /><meshStandardMaterial color="#1a0a04" emissive="#ff4a10" emissiveIntensity={0.9} transparent opacity={0.6} /></mesh>
         </group>
       ))}
+      </group>
       {/* the fire itself */}
       {[[-0.28, 0.62, 0.08, 0.7, 0.3], [-0.08, 0.72, 0.1, 0.95, 1.7], [0.14, 0.68, 0.06, 0.85, 3.1], [0.32, 0.6, 0.09, 0.6, 4.4], [0.03, 0.55, 0.14, 0.55, 5.8], [-0.18, 0.55, 0.0, 0.5, 7.2]].map(([x, y, z, h, seed], i) => (
         <Flame key={i} position={[x, y, z]} height={h} seed={seed} map={flame} still={still} />
@@ -342,8 +376,7 @@ function Fireplace({ position }: { position: [number, number, number] }) {
           <group key={x} position={[x, 0, 0]}>
             <mesh position={[0, 0.03, 0]}><cylinderGeometry args={[0.07, 0.08, 0.06, 16]} /><meshStandardMaterial color={WOOD.brass} metalness={0.7} roughness={0.3} /></mesh>
             <mesh position={[0, 0.17, 0]}><cylinderGeometry args={[0.02, 0.03, 0.24, 10]} /><meshStandardMaterial color={WOOD.brass} metalness={0.7} roughness={0.3} /></mesh>
-            <mesh position={[0, 0.38, 0]}><cylinderGeometry args={[0.025, 0.025, 0.18, 10]} /><meshStandardMaterial color="#f2ead6" /></mesh>
-            <Flame position={[0, 0.52, 0]} height={0.1} seed={x * 3} map={flame} still={still} />
+            <Candle seed={x} flame={flame} still={still} />
           </group>
         ))}
       </group>
@@ -375,6 +408,39 @@ function Bookcase({ position, rotationY = 0 }: { position: [number, number, numb
             </group>
           );
         }))}
+    </group>
+  );
+}
+
+// A cup of coffee on the desk, still steaming.
+function CoffeeCup({ position }: { position: [number, number, number] }) {
+  const points = useRef<THREE.Points>(null);
+  const [still] = useState(prefersReducedMotion);
+  const N = 18;
+  const puffs = useRef(Array.from({ length: N }, (_, i) => ({ age: (i / N) * 2.4, seed: i * 1.3 })));
+  const [start] = useState(() => new Float32Array(N * 3));
+  useFrame((_, dt) => {
+    if (!points.current || still) return;
+    const attr = points.current.geometry.attributes.position as THREE.BufferAttribute;
+    const arr = attr.array as Float32Array;
+    puffs.current.forEach((p, i) => {
+      p.age += dt; if (p.age > 2.4) p.age = 0;
+      arr[i * 3] = Math.sin(p.age * 2 + p.seed) * 0.03 * p.age;
+      arr[i * 3 + 1] = 0.1 + p.age * 0.16;
+      arr[i * 3 + 2] = Math.cos(p.age * 1.7 + p.seed) * 0.03 * p.age;
+    });
+    attr.needsUpdate = true;
+  });
+  return (
+    <group position={position}>
+      <mesh position={[0, 0.003, 0]}><cylinderGeometry args={[0.1, 0.1, 0.01, 20]} /><meshStandardMaterial color="#f2efe8" /></mesh>
+      <mesh position={[0, 0.05, 0]} castShadow><cylinderGeometry args={[0.05, 0.042, 0.09, 18]} /><meshStandardMaterial color="#f2efe8" roughness={0.3} /></mesh>
+      <mesh position={[0, 0.088, 0]} rotation={[-Math.PI / 2, 0, 0]}><circleGeometry args={[0.045, 18]} /><meshStandardMaterial color="#3b2414" roughness={0.2} /></mesh>
+      <mesh position={[0.06, 0.05, 0]} rotation={[0, 0, Math.PI / 2]}><torusGeometry args={[0.022, 0.007, 6, 12]} /><meshStandardMaterial color="#f2efe8" /></mesh>
+      <points ref={points}>
+        <bufferGeometry><bufferAttribute attach="attributes-position" args={[start, 3]} /></bufferGeometry>
+        <pointsMaterial size={0.09} color="#e8e8e8" transparent opacity={still ? 0 : 0.18} depthWrite={false} sizeAttenuation />
+      </points>
     </group>
   );
 }
@@ -457,12 +523,28 @@ function Painting({ position, rotationY = 0, size = [1.6, 1.1], kind = "landscap
 }
 
 // Tall window: moonlight through the panes, velvet curtains drawn back.
-function TallWindow({ position, rotationY = 0 }: { position: [number, number, number]; rotationY?: number }) {
+// Day, dusk or night outside, from the viewer's clock.
+function skyFor(hour: number): "day" | "dusk" | "night" {
+  return hour >= 7 && hour < 17.5 ? "day" : (hour >= 17.5 && hour < 19.5) || (hour >= 5.5 && hour < 7) ? "dusk" : "night";
+}
+
+function TallWindow({ position, rotationY = 0, hour = 21 }: { position: [number, number, number]; rotationY?: number; hour?: number }) {
+  const sky = skyFor(hour);
   const [night] = useState(() => canvasTexture(128, 256, (c) => {
-    const g = c.createLinearGradient(0, 0, 0, 256); g.addColorStop(0, "#0c1630"); g.addColorStop(1, "#24365e");
+    const stops = sky === "day" ? ["#5f9bd8", "#bfe0f5"] : sky === "dusk" ? ["#3a2a5a", "#f08a4b"] : ["#0c1630", "#24365e"];
+    const g = c.createLinearGradient(0, 0, 0, 256); g.addColorStop(0, stops[0]); g.addColorStop(1, stops[1]);
     c.fillStyle = g; c.fillRect(0, 0, 128, 256);
-    c.fillStyle = "#f4f1dc"; c.beginPath(); c.arc(88, 46, 14, 0, Math.PI * 2); c.fill();
-    for (let i = 0; i < 40; i++) { c.fillStyle = "rgba(255,255,255,0.7)"; c.fillRect((i * 53) % 128, (i * 31) % 150, 1.5, 1.5); }
+    if (sky === "night") {
+      c.fillStyle = "#f4f1dc"; c.beginPath(); c.arc(88, 46, 14, 0, Math.PI * 2); c.fill();
+      for (let i = 0; i < 40; i++) { c.fillStyle = "rgba(255,255,255,0.7)"; c.fillRect((i * 53) % 128, (i * 31) % 150, 1.5, 1.5); }
+    } else if (sky === "day") {
+      c.fillStyle = "rgba(255,255,255,0.85)";
+      for (const [x, y, r] of [[30, 60, 14], [44, 56, 18], [60, 62, 13], [90, 120, 12], [104, 116, 16]]) { c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); }
+      c.fillStyle = "#4e6b3a"; c.fillRect(0, 210, 128, 46);
+    } else {
+      c.fillStyle = "#ffd27a"; c.beginPath(); c.arc(64, 200, 22, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "#2b1f2e"; c.fillRect(0, 214, 128, 42);
+    }
   }));
   const folds = Array.from({ length: 5 }, (_, i) => i);
   const curtains = useRef<THREE.Group>(null);
@@ -487,7 +569,8 @@ function TallWindow({ position, rotationY = 0 }: { position: [number, number, nu
         )))}
       </group>
       <mesh position={[0, 0.85, 0.12]}><boxGeometry args={[1.5, 0.08, 0.3]} /><meshStandardMaterial color={WOOD.light} /></mesh>
-      <pointLight position={[0, 2.4, 0.8]} intensity={1.6} distance={4} color="#8fb0ff" />
+      <pointLight position={[0, 2.4, 0.8]} intensity={sky === "day" ? 5 : sky === "dusk" ? 2.5 : 1.6} distance={sky === "day" ? 7 : 4}
+        color={sky === "day" ? "#fff6e4" : sky === "dusk" ? "#ffb07a" : "#8fb0ff"} />
     </group>
   );
 }
@@ -558,6 +641,7 @@ function Desk({ position, rotationY = 0 }: { position: [number, number, number];
       <mesh position={[0.15, 0.85, 0.1]} rotation={[0, 0.5, Math.PI / 2]}><cylinderGeometry args={[0.012, 0.012, 0.18, 8]} /><meshStandardMaterial color="#111" metalness={0.4} roughness={0.3} /></mesh>
       <mesh position={[-0.7, 0.87, -0.3]}><cylinderGeometry args={[0.06, 0.07, 0.1, 16]} /><meshStandardMaterial color={WOOD.brass} metalness={0.7} roughness={0.3} /></mesh>
       <BankersLamp position={[0.75, 0.82, -0.32]} />
+      <CoffeeCup position={[-0.45, 0.82, 0.25]} />
       {/* desk chair */}
       <group position={[0, 0, -0.95]}>
         <mesh position={[0, 0.5, 0]} castShadow><boxGeometry args={[0.65, 0.12, 0.6]} /><meshStandardMaterial color="#4a1410" roughness={0.55} /></mesh>
@@ -723,8 +807,8 @@ function Moth({ around }: { around: [number, number, number] }) {
 }
 
 // Four paneled walls (each steps aside when the camera is behind it) and the floor.
-export default function OfficeRoom({ width, zBack, zFront, rugCenter, rugSize }: {
-  width: number; zBack: number; zFront: number; rugCenter: [number, number]; rugSize: [number, number];
+export default function OfficeRoom({ width, zBack, zFront, rugCenter, rugSize, hour = 21 }: {
+  width: number; zBack: number; zFront: number; rugCenter: [number, number]; rugSize: [number, number]; hour?: number;
 }) {
   const depth = zFront - zBack;
   const xLeft = -width / 2, xRight = width / 2, zMid = (zBack + zFront) / 2;
@@ -773,8 +857,8 @@ export default function OfficeRoom({ width, zBack, zFront, rugCenter, rugSize }:
       {/* right wall: tall windows, a landscape between them */}
       <Cutaway point={[xRight, 0, 0]} inward={[-1, 0, 0]}>
         <group position={[xRight, 0, zMid]} rotation={[0, -Math.PI / 2, 0]}>{wall(depth, sidePanels)}</group>
-        <TallWindow position={[xRight - 0.1, 0, zBack + depth * 0.3]} rotationY={-Math.PI / 2} />
-        <TallWindow position={[xRight - 0.1, 0, zBack + depth * 0.72]} rotationY={-Math.PI / 2} />
+        <TallWindow position={[xRight - 0.1, 0, zBack + depth * 0.3]} rotationY={-Math.PI / 2} hour={hour} />
+        <TallWindow position={[xRight - 0.1, 0, zBack + depth * 0.72]} rotationY={-Math.PI / 2} hour={hour} />
         <Painting position={[xRight - 0.1, 3.2, zBack + depth * 0.51]} rotationY={-Math.PI / 2} />
       </Cutaway>
 

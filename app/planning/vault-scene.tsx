@@ -6,6 +6,7 @@ import { ContactShadows, Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import OfficeRoom from "./vault-office";
 import { assignSlots, vaultGrid } from "./vault-layout";
+import { BillShower, Butler, FlutterBill, OfficeDog } from "./vault-life";
 
 // A gentleman's office where each pile is something you own (cash bundles on walnut trays,
 // scaled to its value) or owe (oxblood leather ledger boxes by the back wall). Generic: the net worth vault passes
@@ -151,6 +152,8 @@ function getLedgerMaterials(): THREE.MeshStandardMaterial[] {
   ledgerMaterials = [pages, pages, side, side, spine, side];
   return ledgerMaterials;
 }
+
+const billFace = (): THREE.Texture | null => getBillMaterials()[2]?.map ?? null;
 
 const compact = (n: number) => n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `$${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : `$${Math.round(n)}`;
 const GAIN = new THREE.Color("#a8f0bb"), LOSS = new THREE.Color("#ffb0a2"), BASE_CASH = new THREE.Color("#ffffff");
@@ -321,10 +324,14 @@ function CashPile({ pile, count, position, onSelect, isPrivate, delay = 0, fullL
           <Pallet key={k} position={[(k % 2) * (PALLET_SIZE + 0.15), 0, Math.floor(k / 2) * (PALLET_SIZE + 0.15)]}
             size={count < PER_ROW ? [count * (BUNDLE.w + 0.02) + 0.16, 0.4] : [PALLET_SIZE, PALLET_SIZE]} />
         ))}
-        <instancedMesh ref={ref} args={[undefined, undefined, Math.max(1, count)]} castShadow>
+        <instancedMesh ref={ref} args={[undefined, undefined, Math.max(1, count)]} castShadow
+          // down today: the stack sags a little
+          scale={[1, day <= -1 ? 0.95 : 1, 1]} rotation={[0, 0, day <= -1 ? 0.02 : 0]}>
           <boxGeometry args={[BUNDLE.w, BUNDLE.h, BUNDLE.d]} />
         </instancedMesh>
       </group>
+      {/* up today: now and then a bill flutters off the top */}
+      {day >= 1 && <FlutterBill top={[spanX / 2, top + 0.05, 0]} billTexture={billFace()} />}
       <Html position={[spanX / 2, top + 0.45, 0]} center zIndexRange={hovered || focused ? [40, 30] : [20, 0]}>
         <PileLabel pile={pile} owed={false} full={fullLabel || focused} active={hovered || focused} isPrivate={isPrivate} onSelect={onSelect} labelRef={labelRef} />
       </Html>
@@ -396,7 +403,7 @@ function CameraRig({ target, distance }: { target: [number, number, number]; dis
   return null;
 }
 
-export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = false, focusId = null, layout = null, arranging = false, onSlotTap }: {
+export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = false, focusId = null, layout = null, arranging = false, onSlotTap, newHigh = false, milestone = false }: {
   piles: VaultPile[];
   onSelect: (p: VaultPile) => void;   // a pile (or its label) was tapped
   isPrivate: boolean;
@@ -405,8 +412,13 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
   layout?: (string | null)[] | null;  // the user's arrangement: spot index → pile id
   arranging?: boolean;                // show the spots, so piles can be moved
   onSlotTap?: (slot: number) => void;
+  newHigh?: boolean;                  // net worth at an all-time high: the butler brings a bourbon
+  milestone?: boolean;                // crossed a round number since last visit: bills rain down
 }) {
   const [registry] = useState(() => new Map<string, LabelEntry>());
+  // Day or night outside, from the viewer's clock (windows, and how bright the room is).
+  const [hour] = useState(() => new Date().getHours() + new Date().getMinutes() / 60);
+  const daylight = hour >= 7 && hour < 17.5 ? 1 : hour >= 17.5 && hour < 19.5 ? 0.5 : 0;
   const assets = piles.filter((p) => !p.owed && p.value > 0).sort((a, b) => b.value - a.value);
   const debts = piles.filter((p) => p.owed && p.value > 0).sort((a, b) => b.value - a.value);
   // One bundle stands for this many dollars: the biggest pile gets ~4 pallets at most.
@@ -443,10 +455,10 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
     <Canvas shadows camera={{ position: [7, 7, 11], fov: 42 }} dpr={[1, 1.75]} onPointerMissed={() => { document.body.style.cursor = ""; }}>
       <color attach="background" args={["#120b07"]} />
       <fog attach="fog" args={["#120b07", 20, 40]} />
-      <ambientLight intensity={0.22} color="#ffd9b0" />
-      <hemisphereLight args={["#ffe2bd", "#1a0e07", 0.35]} />
+      <ambientLight intensity={0.22 + daylight * 0.18} color="#ffd9b0" />
+      <hemisphereLight args={["#ffe2bd", "#1a0e07", 0.35 + daylight * 0.3]} />
       <directionalLight position={[6, 10, 8]} intensity={0.55} color="#ffd7a8" castShadow shadow-mapSize={[1024, 1024]} />
-      <OfficeRoom width={roomW} zBack={zBack} zFront={zFront}
+      <OfficeRoom width={roomW} zBack={zBack} zFront={zFront} hour={hour}
         rugCenter={[0, rows * cell / 2 - cell / 2]} rugSize={[Math.max(6, cols * cell + 1), Math.max(5, rows * cell + 1)]} />
       <ContactShadows position={[0, 0.012, (zBack + zFront) / 2]} scale={Math.max(roomW, zFront - zBack)} far={3} blur={2.4} opacity={0.6} resolution={512} color="#000000" />
       <LabelRegistry.Provider value={registry}>
@@ -466,6 +478,9 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
         ))}
       </LabelRegistry.Provider>
       <CameraRig target={focusTarget} distance={focusId ? 6.5 : 15} />
+      <OfficeDog rest={[-roomW / 2 + 2.6, zFront - 2.7]} goTo={focusId && !arranging ? [focusTarget[0], focusTarget[2]] : null} />
+      <Butler active={newHigh} from={[-roomW / 2 + 1.2, zFront - 0.8]} to={[roomCenter[0] + 1.6, roomCenter[2] + 2.4]} />
+      <BillShower active={milestone} center={roomCenter} billTexture={billFace()} />
       {/* Turn all the way around: whichever wall is between the camera and the money steps
           aside. The camera never dips under the floor. */}
       <OrbitControls makeDefault enablePan={false} minDistance={3.5} maxDistance={Math.min(24, roomW + 4)} minPolarAngle={0.3} maxPolarAngle={Math.PI / 2.25} />
