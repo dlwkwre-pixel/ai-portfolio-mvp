@@ -35,6 +35,7 @@ import MoneyStory from "./money-story";
 import BankSyncNote, { type BankLinkInfo } from "./bank-sync-note";
 import BudgetSuggestions, { type BudgetSuggestion } from "./budget-suggestions";
 import NeedsAttention, { type AttentionItem } from "./needs-attention";
+import CashForecast60, { type CashEvent } from "./cash-forecast-60";
 import AddTransactionForm from "./add-transaction-form";
 import { deleteImportBatch, updateTransactionBucket, deleteTransaction } from "./planning-actions";
 import TransactionImportPanel, { type ImportSavedSummary } from "./transaction-import-panel";
@@ -2603,6 +2604,72 @@ export default function CashFlowOS({
         );
       })()}
       </div>
+
+      {/* Next 60 days of cash: paychecks and bills on their days, spending at the daily pace */}
+      {(() => {
+        const accts = bankLink?.cashAccounts ?? [];
+        const start = accts.length > 0 ? accts.reduce((sum, a) => sum + a.balance, 0) : liquidAssets;
+        if (start <= 0 && incomeItems.length === 0) return null;
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const end = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 60);
+        const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const inWindow = (d: Date) => d > today && d <= end;
+        // payday on a weekend → the Friday before
+        const businessDay = (d: Date) => { const w = d.getDay(); return w === 6 ? new Date(d.getTime() - 86_400_000) : w === 0 ? new Date(d.getTime() - 2 * 86_400_000) : d; };
+        const events: CashEvent[] = [];
+        const months = [0, 1, 2, 3].map((k) => new Date(today.getFullYear(), today.getMonth() + k, 1));
+        const planSum = incomeSources.reduce((sum, x) => sum + x.planMonthly, 0);
+        for (const src of incomeSources) {
+          const perMonth = { weekly: 52 / 12, biweekly: 26 / 12, semimonthly: 2, monthly: 1 }[src.frequency as "weekly"] ?? 1;
+          const net = src.recentPerCheck ?? (planSum > 0 ? (src.planMonthly / planSum) * effectiveIncome / perMonth : 0);
+          if (net <= 0) continue;
+          const last = transactions.filter((t) => t.direction === "in" && t.cash_flow_item_id === src.id).map((t) => t.txn_date).sort().at(-1);
+          const dates: Date[] = [];
+          if (src.frequency === "semimonthly") {
+            for (const m of months) { dates.push(businessDay(new Date(m.getFullYear(), m.getMonth(), 15)), businessDay(new Date(m.getFullYear(), m.getMonth() + 1, 0))); }
+          } else if ((src.frequency === "biweekly" || src.frequency === "weekly") && last) {
+            const step = src.frequency === "weekly" ? 7 : 14;
+            for (let d = new Date(`${last}T12:00:00`); d <= end; d = new Date(d.getTime() + step * 86_400_000)) dates.push(new Date(d.getFullYear(), d.getMonth(), d.getDate()));
+          } else {
+            const dom = last ? Number(last.slice(8, 10)) : 1;
+            for (const m of months) dates.push(businessDay(new Date(m.getFullYear(), m.getMonth(), Math.min(dom, new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate()))));
+          }
+          for (const d of dates) if (inWindow(d)) events.push({ date: iso(d), amount: net, label: src.label });
+        }
+        if (bonusPlan) {
+          for (const m of months) {
+            const p = m.getFullYear() * 12 + m.getMonth();
+            const received = m.getFullYear() === now.getFullYear() && m.getMonth() === now.getMonth() && selIncome.bonusReceived;
+            const d = new Date(m.getFullYear(), m.getMonth(), 20);
+            if (m.getMonth() + 1 === bonusPlan.month && p >= bonusPlan.startPeriod && !received && inWindow(d)) events.push({ date: iso(d), amount: bonusPlan.net, label: "Bonus" });
+          }
+        }
+        let dailySpend = 0;
+        for (const item of expenseItems) {
+          const n = intervalMonths(item.frequency);
+          if (n && n > 1) {
+            const next = nextDueMonth(item, today.getFullYear(), today.getMonth() + 1);
+            if (next) {
+              const d = new Date(next.year, next.month - 1, Math.min(item.due_day ?? 1, 28));
+              if (inWindow(d)) events.push({ date: iso(d), amount: -item.amount, label: item.label });
+            }
+            continue;
+          }
+          const monthly = toMonthly(item.amount, item.frequency);
+          const lastPaid = transactions.filter((t) => t.direction === "out" && t.cash_flow_item_id === item.id).map((t) => t.txn_date).sort().at(-1);
+          const fixed = item.due_day != null || FIXED_BILL_CATEGORIES.has(categoryOf(item));
+          if (!fixed || item.frequency !== "monthly") { dailySpend += monthly / 30.4; continue; }
+          const dom = item.due_day ?? (lastPaid ? Number(lastPaid.slice(8, 10)) : 1);
+          for (const m of months) {
+            const d = new Date(m.getFullYear(), m.getMonth(), Math.min(dom, new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate()));
+            // this month's bill already paid → only later months
+            const paidThisMonth = m.getFullYear() === now.getFullYear() && m.getMonth() === now.getMonth() && actualsIndex.get(`${item.id}|${m.getFullYear()}|${m.getMonth() + 1}`) !== undefined;
+            if (inWindow(d) && !paidThisMonth) events.push({ date: iso(d), amount: -(item.amount), label: item.label });
+          }
+        }
+        const label = accts.length > 0 ? `${accts.map((a) => a.label).join(" + ")}, today ${ph(fmt(start))}` : `Cash on hand today ${ph(fmt(start))}`;
+        return <CashForecast60 start={start} events={events} dailySpend={dailySpend} cushion={emergencyFundTarget} accountLabel={label} isPrivate={isPrivate} />;
+      })()}
 
       <CfSectionTitle title="Insights" hint="Patterns across your plan and recent months." />
       {/* Atlas Insight Strip */}
