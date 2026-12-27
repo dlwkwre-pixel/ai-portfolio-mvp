@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import type { VaultPile } from "./vault-scene";
+import { assignSlots, centerSlot, moveTo } from "./vault-layout";
+import { getVaultLayout, saveVaultLayout } from "./planning-actions";
 
 // The vault: a 3D office of what you own and owe. three.js loads in its own chunk after the
 // page, so the rest of the page isn't held up by it. Tapping a pile (or picking it from
@@ -19,7 +21,8 @@ const VaultScene = dynamic(() => import("./vault-scene"), {
 
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
 
-export default function VaultCard({ piles, netWorth, onSelect, isPrivate, title = "Net worth vault", summary, hint, tintByChange = false }: {
+export default function VaultCard({ layoutKey, piles, netWorth, onSelect, isPrivate, title = "Net worth vault", summary, hint, tintByChange = false }: {
+  layoutKey: string;                  // which vault's arrangement to load/save ("networth", "portfolio:<id>")
   piles: VaultPile[];
   netWorth: number;
   onSelect?: (p: VaultPile) => void;  // "See chart" for the focused pile
@@ -30,6 +33,30 @@ export default function VaultCard({ piles, netWorth, onSelect, isPrivate, title 
   tintByChange?: boolean; // color stacks by gain/loss (positions)
 }) {
   const [focusId, setFocusId] = useState<string | null>(null);
+  // The user's arrangement of piles (saved to their account) and the arrange mode.
+  const [saved, setSaved] = useState<(string | null)[] | null>(null);
+  const [arranging, setArranging] = useState(false);
+  const [picked, setPicked] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    getVaultLayout(layoutKey).then((order) => { if (live && order) setSaved(order); }).catch(() => {});
+    return () => { live = false; };
+  }, [layoutKey]);
+  const assetIds = piles.filter((p) => !p.owed && p.value > 0).sort((a, b) => b.value - a.value).map((p) => p.id);
+  const layout = assignSlots(assetIds, saved);
+  const commit = (next: (string | null)[]) => { setSaved(next); void saveVaultLayout(layoutKey, next); };
+  const tapPile = (p: VaultPile) => {
+    if (!arranging) { setFocusId((cur) => (cur === p.id ? null : p.id)); return; }
+    if (p.owed) return; // the ledgers stay by the back wall
+    if (!picked) { setPicked(p.id); return; }
+    if (picked !== p.id) commit(moveTo(layout, picked, layout.indexOf(p.id)));
+    setPicked(null);
+  };
+  const tapSlot = (slot: number) => {
+    if (!picked) { const id = layout[slot]; if (id) setPicked(id); return; }
+    commit(moveTo(layout, picked, slot));
+    setPicked(null);
+  };
   const owned = piles.filter((p) => !p.owed).reduce((s, p) => s + p.value, 0);
   const owed = piles.filter((p) => p.owed).reduce((s, p) => s + p.value, 0);
   const focused = piles.find((p) => p.id === focusId) ?? null;
@@ -47,6 +74,11 @@ export default function VaultCard({ piles, netWorth, onSelect, isPrivate, title 
             </>}
           </div>
         </div>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+        <button type="button" aria-pressed={arranging} onClick={() => { setArranging((a) => !a); setPicked(null); setFocusId(null); }}
+          style={{ minHeight: "36px", padding: "0 12px", borderRadius: "var(--radius-sm)", border: `1px solid ${arranging ? "var(--brand-blue)" : "var(--border-subtle)"}`, background: arranging ? "rgba(14,165,160,0.14)" : "var(--bg-elevated)", color: arranging ? "var(--brand-blue)" : "var(--text-secondary)", fontFamily: "var(--font-body)", fontSize: "var(--text-xs)", fontWeight: 600, cursor: "pointer" }}>
+          {arranging ? "Done arranging" : "Arrange"}
+        </button>
         <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "var(--text-xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>
           Center on
           <select value={focusId ?? ""} onChange={(e) => setFocusId(e.target.value || null)}
@@ -55,11 +87,26 @@ export default function VaultCard({ piles, netWorth, onSelect, isPrivate, title 
             {sorted.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
           </select>
         </label>
+        </div>
       </div>
       <div style={{ position: "relative", height: "min(460px, 64vh)", background: "var(--dark-panel)", touchAction: "none" }}>
-        <VaultScene piles={piles} onSelect={(p) => setFocusId((cur) => (cur === p.id ? null : p.id))} focusId={focusId}
+        <VaultScene piles={piles} onSelect={tapPile} focusId={arranging ? picked : focusId}
+          layout={layout} arranging={arranging} onSlotTap={tapSlot}
           isPrivate={isPrivate} tintByChange={tintByChange} />
-        {focused && (
+        {arranging && (
+          <div style={{ position: "absolute", left: "12px", top: "12px", right: "12px", padding: "10px 12px", borderRadius: "var(--radius-md)", background: "rgba(18,11,7,0.88)", border: "1px solid rgba(201,162,74,0.45)", color: "#f4ead8", fontFamily: "var(--font-body)", fontSize: "var(--text-xs)", display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+            <span style={{ flex: 1, minWidth: "180px" }}>
+              {picked ? `Now tap where ${piles.find((p) => p.id === picked)?.label ?? "it"} should go: another stack (they swap) or a gold spot.` : "Tap a stack to pick it up."}
+            </span>
+            {saved && (
+              <button type="button" onClick={() => { commit(assignSlots(assetIds, null)); setPicked(null); }}
+                style={{ minHeight: "32px", padding: "0 10px", borderRadius: "var(--radius-sm)", border: "1px solid rgba(244,234,216,0.35)", background: "transparent", color: "#f4ead8", fontSize: "var(--text-xs)", fontFamily: "var(--font-body)", cursor: "pointer" }}>
+                Reset to biggest first
+              </button>
+            )}
+          </div>
+        )}
+        {focused && !arranging && (
           <div style={{ position: "absolute", left: "12px", top: "12px", maxWidth: "calc(100% - 24px)", padding: "12px 14px", borderRadius: "var(--radius-md)", background: "rgba(18,11,7,0.88)", border: "1px solid rgba(201,162,74,0.45)", color: "#f4ead8", fontFamily: "var(--font-body)", boxShadow: "0 8px 24px rgba(0,0,0,0.35)" }}>
             <div style={{ fontSize: "var(--text-xs)", fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: "#c9a24a" }}>{focused.label}</div>
             <div style={{ fontFamily: "var(--font-mono)", fontSize: "22px", fontWeight: 700, marginTop: "2px" }}>
@@ -79,6 +126,12 @@ export default function VaultCard({ piles, netWorth, onSelect, isPrivate, title 
                 <button type="button" onClick={() => onSelect(focused)}
                   style={{ minHeight: "36px", padding: "0 12px", borderRadius: "var(--radius-sm)", border: "1px solid #c9a24a", background: "#c9a24a", color: "#1a0f08", fontWeight: 700, fontSize: "var(--text-xs)", fontFamily: "var(--font-body)", cursor: "pointer" }}>
                   See chart
+                </button>
+              )}
+              {!focused.owed && layout.indexOf(focused.id) !== centerSlot(assetIds.length) && (
+                <button type="button" onClick={() => commit(moveTo(layout, focused.id, centerSlot(assetIds.length)))}
+                  style={{ minHeight: "36px", padding: "0 12px", borderRadius: "var(--radius-sm)", border: "1px solid rgba(201,162,74,0.6)", background: "transparent", color: "#e8cf8e", fontSize: "var(--text-xs)", fontFamily: "var(--font-body)", cursor: "pointer" }}>
+                  Put in the middle
                 </button>
               )}
               <button type="button" onClick={() => setFocusId(null)}

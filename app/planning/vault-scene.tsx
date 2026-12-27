@@ -5,6 +5,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { ContactShadows, Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import OfficeRoom from "./vault-office";
+import { assignSlots, vaultGrid } from "./vault-layout";
 
 // A gentleman's office where each pile is something you own (cash bundles on walnut trays,
 // scaled to its value) or owe (oxblood leather ledger boxes by the back wall). Generic: the net worth vault passes
@@ -355,6 +356,24 @@ function DebtCrates({ pile, count, position, onSelect, isPrivate, delay = 0, foc
   );
 }
 
+// A spot on the rug a pile can be moved to (shown while arranging).
+function SlotMarker({ position, empty, onTap }: { position: [number, number, number]; empty: boolean; onTap: () => void }) {
+  const size = PALLET_SIZE + 0.5;
+  const c: [number, number, number] = [position[0] + (PALLET_SIZE + 0.15) / 2, 0.02, position[2] + 0.2];
+  return (
+    <group position={c}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} onClick={(e) => { e.stopPropagation(); onTap(); }}
+        onPointerOver={() => { document.body.style.cursor = "pointer"; }} onPointerOut={() => { document.body.style.cursor = ""; }}>
+        <planeGeometry args={[size * 1.6, size * 1.4]} />
+        <meshBasicMaterial color="#c9a24a" transparent opacity={empty ? 0.18 : 0.06} depthWrite={false} />
+      </mesh>
+      {[[0, size * 0.7, size * 1.6, 0.04], [0, -size * 0.7, size * 1.6, 0.04], [size * 0.8, 0, 0.04, size * 1.4], [-size * 0.8, 0, 0.04, size * 1.4]].map(([x, z, w, d], k) => (
+        <mesh key={k} position={[x, 0.003, z]} rotation={[-Math.PI / 2, 0, 0]}><planeGeometry args={[w, d]} /><meshBasicMaterial color="#c9a24a" transparent opacity={0.7} /></mesh>
+      ))}
+    </group>
+  );
+}
+
 // Glides the camera to center on the focused pile (or back to the whole room), then lets go
 // so dragging stays free.
 function CameraRig({ target, distance }: { target: [number, number, number]; distance: number }) {
@@ -377,12 +396,15 @@ function CameraRig({ target, distance }: { target: [number, number, number]; dis
   return null;
 }
 
-export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = false, focusId = null }: {
+export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = false, focusId = null, layout = null, arranging = false, onSlotTap }: {
   piles: VaultPile[];
   onSelect: (p: VaultPile) => void;   // a pile (or its label) was tapped
   isPrivate: boolean;
   tintByChange?: boolean;
   focusId?: string | null;            // center the camera on this pile
+  layout?: (string | null)[] | null;  // the user's arrangement: spot index → pile id
+  arranging?: boolean;                // show the spots, so piles can be moved
+  onSlotTap?: (slot: number) => void;
 }) {
   const [registry] = useState(() => new Map<string, LabelEntry>());
   const assets = piles.filter((p) => !p.owed && p.value > 0).sort((a, b) => b.value - a.value);
@@ -390,10 +412,12 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
   // One bundle stands for this many dollars: the biggest pile gets ~4 pallets at most.
   const biggest = Math.max(1, ...assets.map((a) => a.value), ...debts.map((d) => d.value));
   const unit = Math.max(50, biggest / (PER_PALLET * 4));
-  const cols = Math.max(2, Math.ceil(Math.sqrt(assets.length)));
+  const { cols, rows, slots } = vaultGrid(assets.length);
   const cell = PALLET_SIZE * 2 + 1.4;
-  const assetSpots = assets.map((_, i) => [(i % cols) * cell - ((cols - 1) * cell) / 2, 0, Math.floor(i / cols) * cell] as [number, number, number]);
-  const rows = Math.max(1, Math.ceil(assets.length / cols));
+  const slotPos = (i: number): [number, number, number] => [(i % cols) * cell - ((cols - 1) * cell) / 2, 0, Math.floor(i / cols) * cell];
+  // Each pile goes to its spot in the user's arrangement (biggest first by default).
+  const slotIds = assignSlots(assets.map((a) => a.id), layout);
+  const assetSpots = assets.map((a) => slotPos(slotIds.indexOf(a.id)));
   const debtZ = -2.6;
   const counts = assets.map((a) => Math.min(PER_PALLET * 4, Math.max(1, Math.round(a.value / unit))));
   const debtSpots = debts.map((_, i) => [i * 1.8 - ((debts.length - 1) * 1.8) / 2 - 0.3, 0, debtZ] as [number, number, number]);
@@ -437,6 +461,9 @@ export default function VaultScene({ piles, onSelect, isPrivate, tintByChange = 
             fullLabel={assets.length <= 10 || i < 8} tint={tintByChange} focused={focusId === a.id} />
         ))}
         <LabelResolver />
+        {arranging && Array.from({ length: slots }, (_, i) => (
+          <SlotMarker key={i} position={slotPos(i)} empty={slotIds[i] === null} onTap={() => onSlotTap?.(i)} />
+        ))}
       </LabelRegistry.Provider>
       <CameraRig target={focusTarget} distance={focusId ? 6.5 : 15} />
       {/* Turn all the way around: whichever wall is between the camera and the money steps

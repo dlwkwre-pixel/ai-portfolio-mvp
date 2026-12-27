@@ -8,7 +8,7 @@ import { isPersonToPerson, merchantKey, NEW_PAYCHECK_BUCKET, type TxnKind } from
 import { EXPENSE_CATEGORIES } from "@/lib/planning/expense-categories";
 import { isValidFrequency, frequencyForInterval, type BillMode } from "@/lib/planning/frequency";
 import { dismissPlaidTransaction, markPlaidAsIncome, syncUserCashFlow } from "@/lib/connections/plaid";
-import { kvAddIds, kvSet } from "@/lib/kv";
+import { kvAddIds, kvGet, kvSet } from "@/lib/kv";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -1752,6 +1752,24 @@ export async function markTransactionAsIncome(id: string): Promise<{ error?: str
     await supabase.from("cash_flow_transactions").delete().eq("user_id", user.id).eq("external_id", `fromsavings:${row.external_id}`);
   }
   revalidatePath("/planning");
+  return {};
+}
+
+// Where each pile sits in a vault (the user's own arrangement), per vault.
+const VAULT_KEY_RE = /^(networth|portfolio:[0-9a-f-]{36})$/;
+export async function getVaultLayout(vaultKey: string): Promise<(string | null)[] | null> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user || !VAULT_KEY_RE.test(vaultKey)) return null;
+  return (await kvGet<{ order?: (string | null)[] }>(`vaultlayout:${user.id}:${vaultKey}`))?.order ?? null;
+}
+export async function saveVaultLayout(vaultKey: string, order: (string | null)[]): Promise<{ error?: string }> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Not signed in." };
+  if (!VAULT_KEY_RE.test(vaultKey) || !Array.isArray(order) || order.length > 100
+    || order.some((id) => id !== null && (typeof id !== "string" || id.length > 120))) return { error: "Invalid layout." };
+  await kvSet(`vaultlayout:${user.id}:${vaultKey}`, { order }, 10 * 365 * 86_400_000);
   return {};
 }
 

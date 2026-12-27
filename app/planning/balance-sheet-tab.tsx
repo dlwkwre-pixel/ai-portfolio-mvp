@@ -283,7 +283,7 @@ export default function BalanceSheetOS({
 
       {historyOf && <ItemHistoryModal target={historyOf} onClose={closeHistory} isPrivate={isPrivate} />}
 
-      <VaultCard netWorth={netWorth} isPrivate={isPrivate} piles={vaultPiles}
+      <VaultCard layoutKey="networth" netWorth={netWorth} isPrivate={isPrivate} piles={vaultPiles}
         onSelect={(p) => setHistoryOf({ ref: p.id, label: p.label, isLiability: !!p.owed })} />
 
       {/* Zone 3 — Lists + Net Worth */}

@@ -7,7 +7,8 @@ import { usePortfolioPrivacy } from "./portfolio-privacy-context";
 // This portfolio as a 3D warehouse: each position is a stack of cash sized to what it's worth,
 // labeled with its gain or loss, plus a pile for uninvested cash.
 
-export default function PortfolioVault({ positions, cash, total }: {
+export default function PortfolioVault({ portfolioId, positions, cash, total }: {
+  portfolioId: string;
   positions: { ticker: string; value: number; plPct: number | null; dayChange: number | null }[];
   cash: number;
   total: number;
@@ -21,6 +22,7 @@ export default function PortfolioVault({ positions, cash, total }: {
   const biggest = [...piles].sort((a, b) => b.value - a.value)[0];
   return (
     <VaultCard
+      layoutKey={`portfolio:${portfolioId}`}
       title="Position vault"
       piles={piles}
       netWorth={total}
