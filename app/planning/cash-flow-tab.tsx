@@ -34,6 +34,7 @@ import PaceGuide, { type PaceData } from "./pace-guide";
 import MoneyStory from "./money-story";
 import BankSyncNote, { type BankLinkInfo } from "./bank-sync-note";
 import BudgetSuggestions, { type BudgetSuggestion } from "./budget-suggestions";
+import NeedsAttention, { type AttentionItem } from "./needs-attention";
 import AddTransactionForm from "./add-transaction-form";
 import { deleteImportBatch, updateTransactionBucket, deleteTransaction } from "./planning-actions";
 import TransactionImportPanel, { type ImportSavedSummary } from "./transaction-import-panel";
@@ -1366,6 +1367,39 @@ export default function CashFlowOS({
       }))
     : null;
   const selBlend = sumBlendedExpenses(selPeriod, selPeriod);
+  // ── Needs attention: everything that wants a look, gathered in one place ──
+  const goToMonthOut = (y: number, m: number) => {
+    setSelYear(y); setSelMonth(m);
+    setTimeout(() => document.getElementById("cf-money-out")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  };
+  const attentionItems: AttentionItem[] = (() => {
+    const items: AttentionItem[] = [];
+    const thisP = now.getFullYear() * 12 + now.getMonth();
+    for (const p of [thisP - 1, thisP]) {
+      const y = Math.floor(p / 12), m = (p % 12) + 1, name = MONTH_NAMES[m - 1];
+      const rows = transactions.filter((t) => t.period_year === y && t.period_month === m && !isSavingsAdjustment(t));
+      const unreviewed = rows.filter((t) => t.source === "plaid" && t.reviewed_at === null).length;
+      const unsorted = rows.filter((t) => t.direction === "out" && !t.cash_flow_item_id).length;
+      if (unreviewed > 0) items.push({ id: `rev-${p}`, tone: "info", text: `${unreviewed} ${name} transaction${unreviewed === 1 ? "" : "s"} to review`, action: { label: "Review", onClick: () => goToMonthOut(y, m) } });
+      if (unsorted > 0) items.push({ id: `sort-${p}`, tone: "warn", text: `${unsorted} ${name} charge${unsorted === 1 ? "" : "s"} with no bucket (not counted yet)`, action: { label: "Sort", onClick: () => goToMonthOut(y, m) } });
+    }
+    for (const bank of bankLink?.needsReconnect ?? []) items.push({ id: `rc-${bank}`, tone: "warn", text: `${bank} stopped syncing: the bank wants you to log in again`, action: { label: "Reconnect", href: "/connections" } });
+    if (bankLink?.linked && bankLink.lastSyncedAt && Date.now() - Date.parse(bankLink.lastSyncedAt) > 2 * 86_400_000) {
+      items.push({ id: "stale", tone: "warn", text: `Your banks haven't synced since ${new Date(bankLink.lastSyncedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`, action: { label: "Connections", href: "/connections" } });
+    }
+    for (const g of bankLink?.balanceGaps ?? []) items.push({ id: `gap-${g.account}`, tone: "warn", text: `${g.account}: last month's balance moved ${fmt(Math.abs(g.gap))} ${g.gap > 0 ? "more" : "less"} than its transactions explain (a ${g.gap > 0 ? "deposit" : "charge"} may be missing)` });
+    // A paycheck that's later than its schedule (plus a few days of slack) — the feed may have dropped it.
+    for (const src of incomeItems) {
+      const gapDays = ({ weekly: 7, biweekly: 14, semimonthly: 16, monthly: 31 } as Record<string, number>)[src.frequency];
+      if (!gapDays) continue;
+      const last = transactions.filter((t) => t.direction === "in" && t.cash_flow_item_id === src.id).map((t) => t.txn_date).sort().at(-1);
+      if (!last) continue;
+      const late = Math.floor((Date.now() - Date.parse(`${last}T12:00:00`)) / 86_400_000) - gapDays;
+      if (late > 4) items.push({ id: `late-${src.id}`, tone: "warn", text: `No ${src.label} paycheck since ${new Date(`${last}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" })}: one looks about ${late} days late. If it came in, add it in Money in.` });
+    }
+    return items;
+  })();
+
   const unusualCharges = useMemo(() => {
     const ok = new Set(dismissedAlerts);
     return findUnusualCharges(transactions, now).filter((a) => !ok.has(a.id));
@@ -1868,6 +1902,8 @@ export default function CashFlowOS({
       </div>
       </StickyMonthBar>
 
+      <NeedsAttention items={attentionItems} />
+
       {/* Zone 1 — Status Strip */}
       <div className="cfo-zone" style={{
         background: "var(--bg-surface)", border: "1px solid var(--border-subtle)",
@@ -2109,6 +2145,7 @@ export default function CashFlowOS({
           </>)}
       </div>
 
+      <div id="cf-money-out" style={{ scrollMarginTop: "80px" }} />
       <CfSectionTitle step="2" title="Money out" hint={`What you spent in ${MONTH_NAMES[selMonth - 1]}, and how it compares to your plan.`} />
       <div className="cfo-zone" style={{ background: "var(--bg-surface)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-lg)", padding: "18px 20px", marginBottom: "10px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "14px" }}>
