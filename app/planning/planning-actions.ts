@@ -1901,3 +1901,23 @@ export async function deleteMerchantRule(id: string): Promise<{ error?: string }
   revalidatePath("/planning");
   return {};
 }
+
+// Net worth goal line on the history chart: an amount, optionally by a date.
+export type NetWorthTarget = { amount: number; by: string | null };
+export async function getNetWorthTarget(): Promise<NetWorthTarget | null> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return null;
+  return kvGet<NetWorthTarget>(`nwtarget:${user.id}`);
+}
+export async function setNetWorthTarget(target: NetWorthTarget | null): Promise<{ error?: string }> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Not signed in." };
+  if (target !== null) {
+    if (!Number.isFinite(target.amount) || target.amount <= 0 || target.amount > 1e10) return { error: "Enter a positive amount." };
+    if (target.by !== null && !/^\d{4}-\d{2}-\d{2}$/.test(target.by)) return { error: "Pick a valid date." };
+  }
+  await kvSet(`nwtarget:${user.id}`, target ?? { amount: 0, by: null }, 10 * 365 * 86_400_000);
+  return {};
+}

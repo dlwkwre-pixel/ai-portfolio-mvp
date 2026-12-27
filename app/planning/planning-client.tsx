@@ -31,6 +31,7 @@ import {
   updateFutureEventYear,
 } from "./planning-actions";
 import type { FinancialProfile, ProfileKid, BalanceSheetItem, CashFlowItem, NetWorthSnapshot, PlanningAssumptions, FutureEvent, ExpenseActual, EstateProfile, EstateBeneficiary, EstateAccount, BudgetHistoryEntry } from "./planning-actions";
+import { getNetWorthTarget, setNetWorthTarget, type NetWorthTarget } from "./planning-actions";
 import { logExpenseActual, moveMerchantActual, syncForecastToActuals, upsertEstateProfile, upsertEstateBeneficiaries, upsertEstateAccounts, upsertFamilyInstructions, setCashFlowItemCategory } from "./planning-actions";
 import type { CashFlowTransaction } from "@/lib/planning/transactions";
 import type { MonthCloseRow } from "./month-close-card";
@@ -1262,6 +1263,25 @@ function NetWorthHistoryCard({
   const [isPending, startTransition] = useTransition();
   // Opens on the past month every time.
   const [tfDays, setTfDays] = useState(30);
+  // Goal line + "at this pace" projection.
+  const [target, setTarget] = useState<NetWorthTarget | null>(null);
+  const [editingTarget, setEditingTarget] = useState(false);
+  const [targetDraft, setTargetDraft] = useState({ amount: "", by: "" });
+  const [targetErr, setTargetErr] = useState<string | null>(null);
+  const [nowMs] = useState(() => Date.now());
+  useEffect(() => {
+    let alive = true;
+    getNetWorthTarget().then((t) => { if (alive && t && t.amount > 0) setTarget(t); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  function saveTarget(next: NetWorthTarget | null) {
+    setTargetErr(null);
+    startTransition(async () => {
+      const res = await setNetWorthTarget(next);
+      if (res.error) { setTargetErr(res.error); return; }
+      setTarget(next); setEditingTarget(false);
+    });
+  }
 
   const today = new Date().toISOString().split("T")[0];
   const everyPoint: { date: string; net_worth: number }[] = [
@@ -1285,7 +1305,34 @@ function NetWorthHistoryCard({
   const isUp = change == null || change >= 0;
   const accentColor = isUp ? "#00d395" : "#f59e0b";
 
-  const chartData = allPoints.map((p) => ({ date: p.date.slice(0, 10), value: p.net_worth }));
+  // Pace: change per day over about the last 6 months (at least 30 days of history needed).
+  const paceFrom = (() => {
+    const sixAgo = new Date(nowMs - 182 * 86_400_000).toISOString().slice(0, 10);
+    const p = everyPoint.filter((x) => x.date.slice(0, 10) <= sixAgo).at(-1) ?? everyPoint[0];
+    const days = (Date.parse(`${today}T12:00:00`) - Date.parse(`${p.date.slice(0, 10)}T12:00:00`)) / 86_400_000;
+    return days >= 30 ? { perDay: (currentNW - p.net_worth) / days, days } : null;
+  })();
+  const perMonth = paceFrom ? paceFrom.perDay * 30.44 : null;
+  // Project forward as far as the period looks back (30 days to a year).
+  const lookback = allPoints.length >= 2 ? (Date.parse(`${today}T12:00:00`) - Date.parse(`${allPoints[0].date.slice(0, 10)}T12:00:00`)) / 86_400_000 : 0;
+  const ahead = Math.round(Math.min(365, Math.max(30, lookback)));
+  const projData: { date: string; value?: number; proj?: number }[] = [];
+  if (paceFrom && allPoints.length >= 2) {
+    const steps = 6;
+    for (let k = 1; k <= steps; k++) {
+      const d = new Date(nowMs + (ahead * k / steps) * 86_400_000).toISOString().slice(0, 10);
+      projData.push({ date: d, proj: Math.round(currentNW + paceFrom.perDay * ahead * k / steps) });
+    }
+  }
+  const reachBy = target && paceFrom && target.amount > currentNW && paceFrom.perDay > 0
+    ? new Date(nowMs + ((target.amount - currentNW) / paceFrom.perDay) * 86_400_000) : null;
+  const needPerMonth = target?.by && target.amount > currentNW
+    ? (target.amount - currentNW) / Math.max(1, (Date.parse(`${target.by}T12:00:00`) - nowMs) / (30.44 * 86_400_000)) : null;
+
+  const chartData: { date: string; value?: number; proj?: number }[] = [
+    ...allPoints.map((p, i) => ({ date: p.date.slice(0, 10), value: p.net_worth, ...(i === allPoints.length - 1 && projData.length > 0 ? { proj: p.net_worth } : {}) })),
+    ...projData,
+  ];
 
   const n = chartData.length;
   const spanDays = n >= 2
@@ -1423,7 +1470,12 @@ function NetWorthHistoryCard({
               labelFormatter={(label) => nwTickFmt(String(label))}
               formatter={(value) => [isPrivate ? "••••••" : fmt(typeof value === "number" ? value : 0), "Net Worth"]}
             />
-            <Area type="monotone" dataKey="value" stroke={accentColor} strokeWidth={2} fill="url(#nwHistGrad)" dot={false} />
+            <Area type="monotone" dataKey="value" stroke={accentColor} strokeWidth={2} fill="url(#nwHistGrad)" dot={false} connectNulls={false} />
+            <Area type="linear" dataKey="proj" stroke="var(--text-tertiary)" strokeWidth={1.5} strokeDasharray="5 4" fill="none" dot={false} isAnimationActive={false} />
+            {target && target.amount > 0 && (
+              <ReferenceLine y={target.amount} stroke="var(--brand-blue)" strokeDasharray="3 3" ifOverflow="extendDomain"
+                label={{ value: isPrivate ? "goal" : `goal ${fmt(target.amount)}`, position: "insideTopLeft", fill: "var(--text-tertiary)", fontSize: 10 }} />
+            )}
           </AreaChart>
         </ResponsiveContainer>
       ) : (
@@ -1431,6 +1483,47 @@ function NetWorthHistoryCard({
           <p style={{ fontSize: "12px", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", margin: 0 }}>
             {everyPoint.length >= 2 ? "No history for this period yet — try a longer one." : "Your net worth is now being tracked. Return daily and this chart will fill in over time."}
           </p>
+        </div>
+      )}
+
+      {/* Pace + goal */}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px 14px", flexWrap: "wrap", marginTop: "10px", fontSize: "var(--text-xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>
+        <span style={{ lineHeight: 1.5 }}>
+          {perMonth != null && (
+            <>{"Pace "}<span style={{ fontFamily: "var(--font-mono)", color: perMonth >= 0 ? "var(--green)" : "var(--red)" }}>{hide ?? `${perMonth >= 0 ? "+" : "−"}${fmt(Math.abs(perMonth))}`}</span>{"/mo (dashed line)"}</>
+          )}
+          {target && target.amount > 0 && (target.amount <= currentNW
+            ? <>{perMonth != null ? " · " : ""}<span style={{ color: "var(--green)", fontWeight: 600 }}>Goal reached</span></>
+            : <>
+                {perMonth != null ? " · " : ""}
+                {reachBy ? <>{"goal around "}<span style={{ fontFamily: "var(--font-mono)", color: "var(--text-secondary)" }}>{reachBy.toLocaleDateString("en-US", { month: "short", year: "numeric" })}</span></> : "goal out of reach at this pace"}
+                {needPerMonth != null && target.by && <>{` · needs ${hide ?? fmt(needPerMonth)}/mo to hit it by ${new Date(`${target.by}T12:00:00`).toLocaleDateString("en-US", { month: "short", year: "numeric" })}`}</>}
+              </>)}
+        </span>
+        {!editingTarget && (
+          <button type="button" onClick={() => { setTargetDraft({ amount: target ? String(target.amount) : "", by: target?.by ?? "" }); setEditingTarget(true); }}
+            style={{ minHeight: "32px", padding: "0 10px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border-subtle)", background: "transparent", color: "var(--text-secondary)", fontSize: "var(--text-xs)", fontWeight: 600, fontFamily: "var(--font-body)", cursor: "pointer" }}>
+            {target ? "Edit goal" : "Set a goal"}
+          </button>
+        )}
+      </div>
+      {editingTarget && (
+        <div style={{ display: "flex", gap: "8px", alignItems: "flex-end", flexWrap: "wrap", marginTop: "8px" }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>
+            Goal amount
+            <input inputMode="decimal" value={targetDraft.amount} onChange={(e) => setTargetDraft((d) => ({ ...d, amount: e.target.value }))} placeholder="250000"
+              style={{ width: "130px", minHeight: "40px", padding: "0 10px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border)", background: "var(--bg-elevated)", color: "var(--text-primary)", fontFamily: "var(--font-mono)", fontSize: "var(--text-sm)" }} />
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>
+            By (optional)
+            <input type="date" value={targetDraft.by} onChange={(e) => setTargetDraft((d) => ({ ...d, by: e.target.value }))}
+              style={{ minHeight: "40px", padding: "0 8px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border)", background: "var(--bg-elevated)", color: "var(--text-primary)", fontFamily: "var(--font-body)", fontSize: "var(--text-sm)" }} />
+          </label>
+          <button type="button" disabled={isPending} className="bt-btn bt-btn-primary bt-btn-sm"
+            onClick={() => saveTarget({ amount: Number(targetDraft.amount.replace(/[$,\s]/g, "")), by: targetDraft.by || null })}>Save</button>
+          {target && <button type="button" disabled={isPending} className="bt-btn bt-btn-ghost bt-btn-sm" onClick={() => saveTarget(null)}>Remove</button>}
+          <button type="button" className="bt-btn bt-btn-ghost bt-btn-sm" onClick={() => setEditingTarget(false)}>Cancel</button>
+          {targetErr && <span style={{ fontSize: "var(--text-xs)", color: "var(--red)" }}>{targetErr}</span>}
         </div>
       )}
     </div>
