@@ -8,7 +8,7 @@ export async function GET() {
     const admin = createAdminClient();
     const { data, error } = await admin
       .from("market_regime_snapshots")
-      .select("date, level, score, label")
+      .select("date, level, score, label, dimensions")
       .order("date", { ascending: false })
       .limit(30);
 

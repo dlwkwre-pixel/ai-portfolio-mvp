@@ -7,7 +7,7 @@ import Sidebar from "@/app/components/sidebar";
 import MobileNav from "@/app/components/mobile-nav";
 import DashboardClient from "./dashboard-client";
 import DcaCard from "./dca-card";
-import MarketRegimeCard from "@/app/components/market-regime-card";
+import MarketRegimePanel from "@/app/components/market-city/market-city-card";
 import RegimeShiftAlert from "@/app/components/regime-shift-alert";
 import StreakBadge from "./streak-badge";
 import XpLevelChip from "@/app/components/xp-level-chip";
@@ -398,7 +398,7 @@ export default async function DashboardPage({
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginBottom: "16px" }}>
               <RegimeShiftAlert />
-              <MarketRegimeCard />
+              <MarketRegimePanel />
             </div>
             <DashboardClient
               portfolioRows={portfolioRows}
