@@ -1,7 +1,7 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useState } from "react";
-import { Canvas, useThree } from "@react-three/fiber";
+import { useMemo, useState } from "react";
+import { Canvas, type ThreeEvent } from "@react-three/fiber";
 import { Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import { Atmosphere, SKY, type Quality } from "./city-atmosphere";
@@ -9,21 +9,34 @@ import { CityGround } from "./city-ground";
 import { BlobShadow } from "./city-kit";
 import { RegimeTower, StabilityTower, regimeTowerTop, stabilityTop } from "./city-landmarks";
 import { GEO_EXTRA, GROWTH_EXTRA, GeoTower, GrowthTower, InflationTower, LiquidityTower, MacroHall, landmarkHeight } from "./city-buildings";
-import { cityLayout, type CityLayout, type Lot } from "@/lib/regime/city-layout";
-import { type DimensionKey, type RegimeLevel } from "@/lib/regime/city-mapping";
+import { CameraRig, ViewOffset, focusShot, useOverviewShot } from "./city-camera";
+import { Beam, Labels, RailNetwork, beamHeight, type CityLabel } from "./city-data-layer";
+import { cityLayout, type Lot } from "@/lib/regime/city-layout";
+import {
+  DIMENSION_LABELS, bandColor, beaconColor, dimensionMeaning,
+  type DimensionKey, type RegimeLevel,
+} from "@/lib/regime/city-mapping";
 
-// Market City v2 scene: a river downtown at blue hour. This file wires the world together and
-// frames the camera; the art lives in city-kit / city-ground / city-landmarks / city-atmosphere.
+// Market City v2 scene: a river downtown at blue hour. This file wires the world, the data layer
+// and the camera together; the art lives in city-kit / city-ground / city-landmarks /
+// city-buildings / city-atmosphere.
 
+export type CitySelection = DimensionKey | "tower";
 export type CityDimensionV2 = { key: DimensionKey; score: number; limited: boolean };
+export type CityChange = { key: DimensionKey; delta: number; from: number; to: number };
 
 function lotTop(lot: Lot, score: number, dims: Record<DimensionKey, number>): number {
   if (lot.key === "tower") return regimeTowerTop(score);
   if (lot.key === "volatility") return stabilityTop(dims.volatility);
   return landmarkHeight(dims[lot.key] ?? 50) + 0.4 + (lot.key === "growth" ? GROWTH_EXTRA : lot.key === "geopolitical" ? GEO_EXTRA : 0);
 }
+// where a building's label and beam sit (its roofline, not the top of a mast)
+function roofTop(lot: Lot, score: number, dims: Record<DimensionKey, number>): number {
+  if (lot.key === "tower") return regimeTowerTop(score) - 1.2;
+  if (lot.key === "volatility") return stabilityTop(dims.volatility);
+  return landmarkHeight(dims[lot.key] ?? 50) + 0.5;
+}
 
-// One dimension landmark, standing on its lot with a contact shadow.
 function Landmark({ lot, score, still }: { lot: Lot; score: number; still: boolean }) {
   const { key, w, d } = lot;
   return (
@@ -39,75 +52,41 @@ function Landmark({ lot, score, still }: { lot: Lot; score: number; still: boole
   );
 }
 
-// Frames the main buildings so they fill ~78% of the frame height (and fit the width), looking
-// from a fixed direction. Re-runs on resize and when heights change.
-function FitCamera({ layout, score, dims, elevation, only, onFit }: { layout: CityLayout; score: number; dims: Record<DimensionKey, number>; elevation: number; only?: string[]; onFit: (dist: number) => void }) {
-  const { camera, size, controls, invalidate } = useThree() as unknown as {
-    camera: THREE.PerspectiveCamera; size: { width: number; height: number }; invalidate: () => void;
-    controls: { target: THREE.Vector3; update: () => void } | null;
-  };
-  useLayoutEffect(() => {
-    const pts: THREE.Vector3[] = [];
-    for (const lot of Object.values(layout.lots)) {
-      if (only && !only.includes(lot.key)) continue;
-      const top = lotTop(lot, score, dims);
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-        pts.push(new THREE.Vector3(lot.x + (sx * lot.w) / 2, 0, lot.z + (sz * lot.d) / 2));
-        pts.push(new THREE.Vector3(lot.x + (sx * lot.w) / 2, top, lot.z + (sz * lot.d) / 2));
-      }
-    }
-    const box3 = new THREE.Box3().setFromPoints(pts);
-    const target = box3.getCenter(new THREE.Vector3());
-    const dir = new THREE.Vector3(0, Math.sin(elevation), Math.cos(elevation));
-    const cam = camera.clone();
-    cam.aspect = size.width / size.height;
-    cam.updateProjectionMatrix();
-    const MX = 0.94, MY = 0.8;
-    const measure = (dist: number) => {
-      cam.position.copy(target).addScaledVector(dir, dist);
-      cam.lookAt(target);
-      cam.updateMatrixWorld(true);
-      let minY = Infinity, maxY = -Infinity, maxX = 0;
-      const v = new THREE.Vector3();
-      for (const p of pts) {
-        v.copy(p).project(cam);
-        minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y); maxX = Math.max(maxX, Math.abs(v.x));
-      }
-      return { minY, maxY, maxX };
-    };
-    let dist = 30;
-    for (let pass = 0; pass < 4; pass++) {
-      let lo = 4, hi = 300;
-      for (let i = 0; i < 40; i++) {
-        const mid = (lo + hi) / 2, m = measure(mid);
-        const fit = Math.max(m.maxX / MX, (m.maxY - m.minY) / (2 * MY));
-        if (fit > 1) lo = mid; else hi = mid;
-      }
-      dist = hi;
-      const m = measure(dist);
-      // centre vertically: move the target by the ndc offset of the span's middle
-      const mid = (m.minY + m.maxY) / 2;
-      target.y += mid * dist * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
-    }
-    camera.position.copy(target).addScaledVector(dir, dist);
-    camera.lookAt(target);
-    if (controls) { controls.target.copy(target); controls.update(); }
-    // haze grows with distance from wherever the camera ended up
-    onFit(Math.round(dist));
-    invalidate();
-  }, [layout, score, dims, elevation, size.width, size.height, camera, controls, invalidate, only, onFit]);
-  return null;
+// A soft ring on the ground under the hovered / selected building.
+function HoverRing({ lot, color }: { lot: Lot; color: string }) {
+  const r = Math.max(lot.w, lot.d) * 0.75 + 0.2;
+  return (
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[lot.x, 0.075, lot.z]} raycast={() => {}}>
+      <ringGeometry args={[r, r + 0.16, 48]} />
+      <meshBasicMaterial color={color} transparent opacity={0.9} toneMapped={false} />
+    </mesh>
+  );
 }
 
-export default function CityScene({ score, level, dimensions, active = true, quality: forced, compact: forcedCompact, frameOnly, reduced = false }: {
+export default function CityScene({
+  score, level, label, dimensions, changes = [], changeLabel = null, readings = {}, updatedLabel = null,
+  selected = null, hovered = null, onSelect, onHover, active = true, drift = false, onInteract, reduced = false,
+  quality: forced, compact: forcedCompact, frameOnly,
+}: {
   score: number;
   level: RegimeLevel;
+  label: string;
   dimensions: CityDimensionV2[];
+  changes?: CityChange[];                          // comparable moves vs the previous saved day
+  changeLabel?: string | null;                     // "since Dec 27"
+  readings?: Partial<Record<DimensionKey, string | null>>;  // each chip's second line
+  updatedLabel?: string | null;                    // tower chip second line
+  selected?: CitySelection | null;
+  hovered?: CitySelection | null;
+  onSelect?: (s: CitySelection) => void;
+  onHover?: (s: CitySelection | null) => void;
   active?: boolean;
+  drift?: boolean;
+  onInteract?: () => void;
+  reduced?: boolean;
   quality?: Quality;
   compact?: boolean;
-  frameOnly?: string[];   // frame just these lots (review shots)
-  reduced?: boolean;      // prefers-reduced-motion: decorative motion stays still
+  frameOnly?: string[];
 }) {
   const [auto] = useState<{ quality: Quality; compact: boolean }>(() => {
     if (typeof window === "undefined") return { quality: "high", compact: false };
@@ -119,29 +98,103 @@ export default function CityScene({ score, level, dimensions, active = true, qua
   const compact = forcedCompact ?? auto.compact;
   const layout = useMemo(() => cityLayout(compact), [compact]);
   const dims = useMemo(() => Object.fromEntries(dimensions.map((d) => [d.key, d.score])) as Record<DimensionKey, number>, [dimensions]);
+  const colors = useMemo(() => Object.fromEntries(dimensions.map((d) => [d.key, bandColor(d.score)])), [dimensions]);
+  const changeBy = useMemo(() => Object.fromEntries(changes.map((c) => [c.key, c])) as Partial<Record<DimensionKey, CityChange>>, [changes]);
+
+  return (
+    <Canvas frameloop={active ? (reduced ? "demand" : "always") : "never"} shadows={quality !== "low"} dpr={quality === "low" ? [1, 1.5] : [1, 2]}
+      camera={{ position: [0, 12, 30], fov: compact ? 42 : 30, near: 0.5, far: 400 }}
+      gl={{ antialias: quality !== "low", powerPreference: quality === "low" ? "low-power" : "high-performance" }}
+      onPointerMissed={() => onHover?.(null)}>
+      <SceneContents score={score} level={level} label={label} dims={dims} layout={layout} quality={quality} compact={compact} reduced={reduced}
+        colors={colors} changeBy={changeBy} changeLabel={changeLabel} readings={readings} updatedLabel={updatedLabel}
+        selected={selected} hovered={hovered} onSelect={onSelect} onHover={onHover} drift={drift} onInteract={onInteract} frameOnly={frameOnly} />
+    </Canvas>
+  );
+}
+
+function SceneContents({ score, level, label, dims, layout, quality, compact, reduced, colors, changeBy, changeLabel, readings, updatedLabel, selected, hovered, onSelect, onHover, drift, onInteract, frameOnly }: {
+  score: number; level: RegimeLevel; label: string; dims: Record<DimensionKey, number>; layout: ReturnType<typeof cityLayout>;
+  quality: Quality; compact: boolean; reduced: boolean;
+  colors: Record<string, string>; changeBy: Partial<Record<DimensionKey, CityChange>>; changeLabel: string | null;
+  readings: Partial<Record<DimensionKey, string | null>>; updatedLabel: string | null;
+  selected: CitySelection | null; hovered: CitySelection | null; onSelect?: (s: CitySelection) => void; onHover?: (s: CitySelection | null) => void;
+  drift: boolean; onInteract?: () => void; frameOnly?: string[];
+}) {
+  const lots = useMemo(() => Object.values(layout.lots), [layout]);
+  const dimLots = useMemo(() => lots.filter((l) => l.key !== "tower"), [lots]);
   const { tower } = layout.lots;
   const elevation = compact ? 0.55 : 0.25;
-  const [camDist, setCamDist] = useState(40);
+  const fov = compact ? 42 : 30;
+  // overview framing over the landmarks (tops include masts and cranes)
+  const framePoints = useMemo(() => {
+    const pts: THREE.Vector3[] = [];
+    for (const lot of lots) {
+      if (frameOnly && !frameOnly.includes(lot.key)) continue;
+      const top = lotTop(lot, score, dims);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        pts.push(new THREE.Vector3(lot.x + (sx * lot.w) / 2, 0, lot.z + (sz * lot.d) / 2));
+        pts.push(new THREE.Vector3(lot.x + (sx * lot.w) / 2, top, lot.z + (sz * lot.d) / 2));
+      }
+    }
+    return pts;
+  }, [lots, score, dims, frameOnly]);
+  const overview = useOverviewShot(framePoints, elevation, fov);
+  const selLot = selected ? layout.lots[selected] : null;
+  const goal = selLot ? focusShot(selLot.x, selLot.z, lotTop(selLot, score, dims), Math.max(elevation, 0.3)) : overview;
+  const camDist = overview ? Math.hypot(overview.position[0] - overview.target[0], overview.position[1] - overview.target[1], overview.position[2] - overview.target[2]) : 40;
+
+  const pick = (s: CitySelection) => (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); onSelect?.(s); };
+  const over = (s: CitySelection) => (e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); onHover?.(s); document.body.style.cursor = "pointer"; };
+  const out = () => { onHover?.(null); document.body.style.cursor = ""; };
+
+  const labels: CityLabel[] = [
+    {
+      id: "tower", anchor: [tower.x, regimeTowerTop(score) + 0.1, tower.z], title: label, score: `${score}/100`, color: beaconColor(level),
+      line2: updatedLabel, detail: "The overall score. Each band is one part, sized by its weight.", priority: 90, strong: true,
+    },
+    ...dimLots.map((l) => {
+      const key = l.key as DimensionKey, s = dims[key] ?? 50, ch = changeBy[key];
+      return {
+        // above the beam when there is one, so the beam stays visible
+        id: key, anchor: [l.x, roofTop(l, score, dims) + 0.15 + (ch && !compact ? beamHeight(ch.delta) + 0.55 : 0), l.z] as [number, number, number],
+        title: DIMENSION_LABELS[key], score: String(s), color: bandColor(s), line2: readings[key] ?? null,
+        detail: `${dimensionMeaning(key, s)}.${ch && changeLabel ? ` ${ch.from} → ${ch.to} ${changeLabel}.` : ""}`,
+        change: ch ? `${ch.delta > 0 ? "▲" : "▼"}${Math.abs(ch.delta)}` : null,
+        priority: 20 + Math.min(40, Math.abs(ch?.delta ?? 0) * 2) + (s < 45 ? 10 : 0),
+      };
+    }),
+  ];
+  const activeId = selected ?? hovered ?? null;
+
   return (
-    <Canvas frameloop={active ? "demand" : "never"} shadows={quality !== "low"} dpr={quality === "low" ? [1, 1.5] : [1, 2]}
-      camera={{ position: [0, 12, 30], fov: compact ? 42 : 30, near: 0.5, far: 400 }}
-      gl={{ antialias: quality !== "low", powerPreference: quality === "low" ? "low-power" : "high-performance", toneMappingExposure: 1 }}>
+    <>
       <color attach="background" args={[SKY.upper]} />
       {/* haze grows with distance from wherever the camera ended up */}
       <Atmosphere quality={quality} fogNear={camDist * 0.9} fogFar={camDist * 2.7} />
       {/* React's dev double-mount drops the FIRST drei <Html> root in a canvas; this one takes the hit. */}
       <Html position={[0, -50, 0]} style={{ display: "none" }}><span /></Html>
       <CityGround layout={layout} density={quality === "low" ? 0.6 : 1} />
-      <group position={[tower.x, 0.07, tower.z]}>
+      <group position={[tower.x, 0.07, tower.z]} onClick={pick("tower")} onPointerOver={over("tower")} onPointerOut={out}>
         <RegimeTower score={score} level={level} dims={dims} />
         <BlobShadow w={2.3} d={2.3} y={0.002} />
       </group>
-      {Object.values(layout.lots).filter((l) => l.key !== "tower").map((l) => (
-        <Landmark key={l.key} lot={l} score={dims[l.key as DimensionKey] ?? 50} still={reduced} />
+      {dimLots.map((l) => (
+        <group key={l.key} onClick={pick(l.key as DimensionKey)} onPointerOver={over(l.key as DimensionKey)} onPointerOut={out}>
+          <Landmark lot={l} score={dims[l.key as DimensionKey] ?? 50} still={reduced} />
+        </group>
       ))}
-      <OrbitControls makeDefault enablePan={false} enableZoom={false} minPolarAngle={0.7} maxPolarAngle={1.3}
-        minAzimuthAngle={-0.75} maxAzimuthAngle={0.75} rotateSpeed={0.5} />
-      <FitCamera layout={layout} score={score} dims={dims} elevation={elevation} only={frameOnly} onFit={setCamDist} />
-    </Canvas>
+      {activeId && layout.lots[activeId] && <HoverRing lot={layout.lots[activeId]} color={activeId === "tower" ? beaconColor(level) : bandColor(dims[activeId as DimensionKey] ?? 50)} />}
+      <RailNetwork lots={dimLots} tower={tower} colors={colors} still={reduced} />
+      {dimLots.map((l) => {
+        const ch = changeBy[l.key as DimensionKey];
+        return ch ? <Beam key={l.key} x={l.x} z={l.z} base={roofTop(l, score, dims) + 0.1} delta={ch.delta} /> : null;
+      })}
+      <Labels labels={labels} active={activeId} compact={compact} onSelect={(id) => onSelect?.(id as CitySelection)} onHover={(id) => onHover?.(id as CitySelection | null)} />
+      <OrbitControls makeDefault enablePan={false} enableZoom={false} minPolarAngle={0.7} maxPolarAngle={1.32}
+        minAzimuthAngle={-0.8} maxAzimuthAngle={0.8} rotateSpeed={0.5} onStart={onInteract} />
+      <CameraRig goal={goal} reduced={reduced} sway={drift && !selected} />
+      <ViewOffset panelOpen={!!selected} />
+    </>
   );
 }

@@ -6,9 +6,11 @@ import type { RegimeSnapshot } from "@/lib/market-data/regime";
 import MarketRegimeCard from "@/app/components/market-regime-card";
 import CityDetailPanel from "./city-detail-panel";
 import CityTimeline, { type TimelinePoint } from "./city-timeline";
-import type { CitySelection } from "./market-city-scene";
+import type { CitySelection } from "./city-scene";
+import { dimensionChanges, largestMove, periodLabel, previousDay } from "@/lib/regime/city-changes";
+import { insightsFor, readingLine } from "@/lib/regime/city-insights";
 import {
-  DIMENSION_LABELS, DIMENSION_ORDER, WEATHER_LABEL, bandFor, dimensionMeaning, isLimited, levelForScore, weatherFor,
+  DIMENSION_LABELS, DIMENSION_ORDER, bandFor, dimensionMeaning, isLimited, levelForScore,
   type DimensionKey, type RegimeLevel,
 } from "@/lib/regime/city-mapping";
 
@@ -16,7 +18,7 @@ import {
 // choice is remembered on this device. Everything that's text lives here as real HTML (label,
 // score, narrative, last update, legend); the canvas only draws the city.
 
-const MarketCityScene = dynamic(() => import("./market-city-scene"), {
+const MarketCityScene = dynamic(() => import("./city-scene"), {
   ssr: false,
   loading: () => <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--dark-panel-muted, #a8b8af)", fontSize: "var(--text-xs)", fontFamily: "var(--font-body)" }}>Building the city…</div>,
 });
@@ -103,6 +105,8 @@ export default function MarketRegimePanel() {
   const [touched, setTouched] = useState(false);           // the person has dragged: no more drift
   const [reduced] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
   const [onScreen, setOnScreen] = useState(true);
+  const [overlay, setOverlay] = useState<"changes" | "legend" | null>(null);
+  const timelineRef = useRef<HTMLDivElement>(null);
   const [tabVisible, setTabVisible] = useState(true);
   const stageRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -118,11 +122,11 @@ export default function MarketRegimePanel() {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
   useEffect(() => {
-    if (!selected) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setSelected(null); };
+    if (!selected && !overlay) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setSelected(null); setOverlay(null); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected]);
+  }, [selected, overlay]);
 
   useEffect(() => {
     let live = true;
@@ -169,6 +173,19 @@ export default function MarketRegimePanel() {
   const sceneScore = Math.round(eased[0] ?? regime.score);
   const ageH = (nowMs - Date.parse(regime.calculatedAt)) / 3_600_000;
   const stale = ageH > 8;
+  const updatedTime = new Date(regime.calculatedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+  // what changed: the day on screen vs the previous SAVED day (method changes excluded)
+  const prev = point ? previousDay(points, point.date) : null;
+  const allChanges = point ? dimensionChanges(prev, point) : [];
+  const moves = allChanges.filter((c) => c.comparable && Math.abs(c.delta) >= 1);
+  const biggest = largestMove(allChanges);
+  const period = prev && point ? periodLabel(prev.date, point.date) : null;
+  const skipped = allChanges.filter((c) => !c.comparable);
+  // insight rules run on today's raw readings only
+  const insights = viewingPast ? [] : insightsFor(regime.readings);
+  const readingLines = Object.fromEntries(DIMENSION_ORDER.map((k) => [k, viewingPast ? null : readingLine(k, regime.readings, signals)]));
+  const resetAll = () => { setSelected(null); setOverlay(null); setDayIdx(null); setPlaying(false); };
 
   return (
     <div style={{ background: "var(--card-bg)", border: "1px solid var(--card-border)", borderRadius: "var(--radius-lg)", overflow: "hidden" }}>
@@ -179,7 +196,6 @@ export default function MarketRegimePanel() {
           <div style={{ display: "flex", alignItems: "baseline", gap: "8px" }}>
             <span style={{ fontSize: "20px", fontFamily: "var(--font-display)", fontWeight: 700, color: tone }}>{regime.label}</span>
             <span style={{ fontSize: "var(--text-sm)", fontFamily: "var(--font-mono)", color: tone }}>{`${regime.score}/100`}</span>
-            <span style={{ fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>{`· ${WEATHER_LABEL[weatherFor(regime.level)]}`}</span>
           </div>
           {viewingPast && point && (
             <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginTop: "4px", fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontFamily: "var(--font-body)" }}>
@@ -200,16 +216,80 @@ export default function MarketRegimePanel() {
         <ViewToggle view="city" />
       </div>
 
+      {/* what changed + up to two condition insights (real text; never trade advice) */}
+      {(biggest || insights.length > 0 || (skipped.length > 0 && period)) && (
+        <div className="city-banners" aria-live="polite">
+          {biggest && period && (
+            <div className="city-banner">
+              <span className="city-banner-k">What changed</span>
+              <span>{`${DIMENSION_LABELS[biggest.key]} `}<span style={{ fontFamily: "var(--font-mono)", fontWeight: 700 }}>{`${biggest.from} → ${biggest.to}`}</span>{` ${period}`}</span>
+            </div>
+          )}
+          {!biggest && period && <div className="city-banner"><span className="city-banner-k">What changed</span><span>{`No part moved ${period}`}</span></div>}
+          {insights.map((i) => (
+            <div key={i.id} className="city-banner">
+              <span className="city-banner-k" style={{ color: i.tone === "caution" ? "var(--amber)" : "var(--green)" }}>{i.tone === "caution" ? "Watch" : "Supportive"}</span>
+              <span>{i.text}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* the city */}
-      <div ref={stageRef} style={{ position: "relative", height: "clamp(380px, 58vw, 520px)", background: "var(--dark-panel)", touchAction: "pan-y" }}>
+      <div ref={stageRef} style={{ position: "relative", height: "clamp(440px, 56vw, 560px)", background: "var(--dark-panel)", touchAction: "pan-y" }}>
         <SceneBoundary fallback={<div style={{ padding: "16px", color: "var(--text-secondary)", fontSize: "var(--text-xs)" }}>The city couldn&apos;t load on this device. <button type="button" onClick={() => writeView("simple")} style={{ background: "none", border: "none", color: "var(--brand-blue)", cursor: "pointer", fontSize: "inherit" }}>Use the simple view</button></div>}>
           <MarketCityScene score={sceneScore} level={viewingPast ? levelForScore(point!.score) : regime.level} label={viewingPast ? point!.label : regime.label} dimensions={sceneDims}
-            selected={selected} hovered={hovered} onSelect={(sel) => { setSelected(sel); setTouched(true); setPlaying(false); }} onHover={setHovered}
+            changes={moves.map((c) => ({ key: c.key, delta: c.delta, from: c.from, to: c.to }))} changeLabel={period} readings={readingLines}
+            updatedLabel={viewingPast ? new Date(`${point!.date}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : `Updated ${updatedTime}`}
+            selected={selected} hovered={hovered} onSelect={(sel) => { setSelected(sel); setTouched(true); setPlaying(false); setOverlay(null); }} onHover={setHovered}
             active={onScreen && tabVisible} drift={!touched && !reduced} onInteract={() => setTouched(true)} reduced={reduced} />
         </SceneBoundary>
+        {/* dock */}
         {!selected && (
-          <div aria-hidden style={{ position: "absolute", left: "12px", bottom: "10px", fontSize: "var(--text-2xs)", color: "rgba(232,242,236,0.7)", fontFamily: "var(--font-body)", pointerEvents: "none" }}>
-            Tap a building to see why · drag to turn
+          <div className="city-dock" role="toolbar" aria-label="City controls">
+            <button type="button" onClick={() => { setSelected(null); setOverlay(null); }}><span className="l">Overview</span><span className="s">Overview</span></button>
+            <button type="button" aria-pressed={overlay === "changes"} onClick={() => setOverlay(overlay === "changes" ? null : "changes")}><span className="l">What changed</span><span className="s">Changes</span></button>
+            <button type="button" onClick={() => { setOverlay(null); timelineRef.current?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" }); timelineRef.current?.querySelector<HTMLInputElement>("input[type=range]")?.focus({ preventScroll: true }); }}><span className="l">30-day trend</span><span className="s">Trend</span></button>
+            <button type="button" aria-pressed={overlay === "legend"} onClick={() => setOverlay(overlay === "legend" ? null : "legend")}><span className="l">Legend</span><span className="s">Legend</span></button>
+            <button type="button" onClick={resetAll}><span className="l">Reset view</span><span className="s">Reset</span></button>
+          </div>
+        )}
+        {overlay === "changes" && !selected && (
+          <div className="city-overlay" role="dialog" aria-label="What changed">
+            <div className="city-overlay-h"><strong>What changed</strong><button type="button" onClick={() => setOverlay(null)} aria-label="Close" className="bt-btn bt-btn-ghost bt-btn-sm">✕</button></div>
+            {!period && <p>No earlier saved day to compare with yet.</p>}
+            {period && (
+              <>
+                <p className="muted">{`${point ? new Date(`${point.date}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "Today"} compared ${period}. Beams in the city mark the parts that moved.`}</p>
+                {allChanges.map((c) => (
+                  <div key={c.key} className="city-row">
+                    <span>{DIMENSION_LABELS[c.key]}</span>
+                    <span style={{ fontFamily: "var(--font-mono)" }}>{`${c.from} → ${c.to}`}</span>
+                    <span style={{ fontFamily: "var(--font-mono)", color: !c.comparable ? "var(--text-tertiary)" : c.delta > 0 ? "var(--green)" : c.delta < 0 ? "var(--red)" : "var(--text-tertiary)" }}>
+                      {!c.comparable ? c.note : c.delta === 0 ? "no change" : `${c.delta > 0 ? "▲" : "▼"} ${Math.abs(c.delta)}`}
+                    </span>
+                  </div>
+                ))}
+                {prev && <div className="city-row" style={{ borderTop: "1px solid var(--border-subtle)", marginTop: "4px", paddingTop: "6px" }}><span>Overall</span><span style={{ fontFamily: "var(--font-mono)" }}>{`${prev.score} → ${point?.score}`}</span><span /></div>}
+              </>
+            )}
+          </div>
+        )}
+        {overlay === "legend" && !selected && (
+          <div className="city-overlay" role="dialog" aria-label="Legend">
+            <div className="city-overlay-h"><strong>How to read the city</strong><button type="button" onClick={() => setOverlay(null)} aria-label="Close" className="bt-btn bt-btn-ghost bt-btn-sm">✕</button></div>
+            <p className="muted">Shows real data</p>
+            <ul>
+              <li><strong>Height</strong>: the score (taller = more favorable; higher is better for every part).</li>
+              <li><strong>Glass and edge light color</strong>: <span style={{ color: "var(--green)" }}>green 65+</span>, <span style={{ color: "var(--amber)" }}>amber 45–64</span>, <span style={{ color: "var(--red)" }}>red under 45</span>.</li>
+              <li><strong>Regime Tower bands</strong>: one per part, bottom to top Macro → Geopolitical, each as tall as its weight in the score (28 / 22 / 18 / 14 / 8 / 10%), lit in that part&apos;s color. The beacon is the overall level.</li>
+              <li><strong>Beams</strong>: only on parts that moved since the previous saved day: <span style={{ color: "var(--green)" }}>green ▲ up</span>, <span style={{ color: "var(--red)" }}>red ▼ down</span>; taller = bigger move.</li>
+              <li><strong>Trains</strong>: each part&apos;s line into the tower, because it feeds the overall score. Train color = that part&apos;s score color. Parts don&apos;t affect each other.</li>
+              <li><strong>Labels</strong>: name, score and the most useful raw reading.</li>
+            </ul>
+            <p className="muted">Decoration only</p>
+            <ul><li>Lit windows, cars, streetlights, flowing water, the turning globe and the slow camera drift.</li></ul>
+            <p className="muted">{`Updated ${updatedTime}. The data refreshes every 4 hours.`}</p>
           </div>
         )}
         {selected && (
@@ -219,6 +299,7 @@ export default function MarketRegimePanel() {
         )}
       </div>
 
+      <div ref={timelineRef} />
       <CityTimeline points={points} index={idx} onIndex={(i) => setDayIdx(i >= lastIdx ? null : i)} playing={playing} onPlay={setPlaying} still={reduced} />
 
       {/* legend + the numbers, so nothing depends on the picture or on color */}
@@ -240,16 +321,37 @@ export default function MarketRegimePanel() {
               {d.limited && <span style={{ color: "var(--text-tertiary)" }}> · limited</span>}
             </button>
           ))}
-          <style>{`.city-part { min-height: 36px; padding: 0 10px; border-radius: var(--radius-full); border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text-secondary); font-family: var(--font-body); font-size: var(--text-xs); cursor: pointer; }
+          <style>{`
+            .city-banners { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 18px 10px; }
+            .city-banner { display: flex; gap: 8px; align-items: baseline; padding: 6px 10px; border-radius: var(--radius-md); background: var(--bg-elevated); border: 1px solid var(--border-subtle); font-size: var(--text-xs); color: var(--text-secondary); font-family: var(--font-body); line-height: 1.4; }
+            .city-banner-k { flex-shrink: 0; font-size: var(--text-2xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); }
+            .city-dock { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; gap: 2px; padding: 4px; border-radius: var(--radius-full); background: rgba(9,20,26,0.78); border: 1px solid rgba(255,255,255,0.12); backdrop-filter: blur(6px); z-index: 60; max-width: calc(100% - 16px); }
+            .city-dock button { min-height: 44px; padding: 0 12px; border: none; border-radius: var(--radius-full); background: transparent; color: #e6f0ee; font-family: var(--font-body); font-size: var(--text-xs); font-weight: 600; cursor: pointer; white-space: nowrap; }
+            .city-dock button:hover, .city-dock button[aria-pressed="true"] { background: rgba(255,255,255,0.12); }
+            .city-dock button:focus-visible { outline: 2px solid var(--brand-blue); outline-offset: 1px; }
+            .city-dock .s { display: none; }
+            @media (max-width: 560px) {
+              .city-dock { left: 8px; right: 8px; transform: none; max-width: none; justify-content: space-between; }
+              .city-dock .l { display: none; } .city-dock .s { display: inline; }
+              .city-dock button { flex: 1 1 0; padding: 0 2px; font-size: var(--text-2xs); }
+              .city-banners { padding: 0 12px 8px; } .city-banner { font-size: var(--text-2xs); padding: 5px 8px; }
+            }
+            .city-overlay { position: absolute; left: 12px; bottom: 66px; width: min(360px, calc(100% - 24px)); max-height: calc(100% - 80px); overflow-y: auto; z-index: 61; background: var(--card-bg); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 12px 14px; box-shadow: 0 10px 40px rgba(0,0,0,0.35); font-family: var(--font-body); font-size: var(--text-xs); color: var(--text-secondary); line-height: 1.55; }
+            .city-overlay p { margin: 6px 0; } .city-overlay ul { margin: 2px 0 6px; padding-left: 16px; }
+            .city-overlay .muted { color: var(--text-tertiary); font-size: var(--text-2xs); text-transform: none; }
+            .city-overlay-h { display: flex; justify-content: space-between; align-items: center; color: var(--text-primary); font-size: var(--text-sm); }
+            .city-row { display: grid; grid-template-columns: 1fr auto 96px; gap: 8px; padding: 2px 0; }
+            .city-row > span:last-child { text-align: right; }
+            .city-part { min-height: 36px; padding: 0 10px; border-radius: var(--radius-full); border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text-secondary); font-family: var(--font-body); font-size: var(--text-xs); cursor: pointer; }
             .city-part[aria-pressed="true"] { border-color: var(--brand-blue); background: rgba(14,165,160,0.12); color: var(--text-primary); }
             .city-part:focus-visible { outline: 2px solid var(--brand-blue); outline-offset: 2px; }`}</style>
         </div>
         <details>
           <summary style={{ cursor: "pointer", fontSize: "var(--text-xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", minHeight: "28px" }}>How to read this</summary>
           <ul style={{ margin: "6px 0 0", paddingLeft: "18px", fontSize: "var(--text-xs)", color: "var(--text-secondary)", lineHeight: 1.6, fontFamily: "var(--font-body)" }}>
-            <li>The tall tower in the middle is the overall score; its beacon and the weather show the overall mood (clear, light clouds, overcast, rain, storm).</li>
-            <li>Each surrounding building is one part of the score. Taller with more lit windows means more favorable. Higher is better for every part, so Inflation 73 means inflation conditions are favorable.</li>
-            <li>Roof color: <span style={{ color: "var(--green)" }}>green 65+</span>, <span style={{ color: "var(--amber)" }}>amber 45–64</span>, <span style={{ color: "var(--red)" }}>red under 45</span>. Drag to turn the city; tap a building (or a button above) for the details.</li>
+            <li>The banded tower in the plaza is the overall score; each band is one part, sized by its weight. Its beacon is the overall level.</li>
+            <li>Each landmark around it is one part of the score. Taller means more favorable. Higher is better for every part, so Inflation 73 means inflation conditions are favorable.</li>
+            <li>Glass and edge-light color: <span style={{ color: "var(--green)" }}>green 65+</span>, <span style={{ color: "var(--amber)" }}>amber 45–64</span>, <span style={{ color: "var(--red)" }}>red under 45</span>. Beams mark parts that moved since the previous saved day. Drag to turn the city; tap a building (or a button above) for the details. The Legend in the city explains everything else.</li>
           </ul>
         </details>
       </div>

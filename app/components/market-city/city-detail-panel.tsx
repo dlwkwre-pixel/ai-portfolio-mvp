@@ -7,7 +7,7 @@ import {
   DIMENSION_LABELS, DIMENSION_ORDER, WEATHER_LABEL, bandFor, dimensionMeaning, weatherFor,
   type DimensionKey,
 } from "@/lib/regime/city-mapping";
-import type { CitySelection } from "./market-city-scene";
+import type { CitySelection } from "./city-scene";
 
 // What opens when a building (or the Regime Tower) is picked: everything the classic card shows
 // for it, reusing the card's own content (DIM_INFO, weights, signal "learn" rows). Side panel on
