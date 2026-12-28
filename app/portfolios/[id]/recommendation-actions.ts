@@ -21,6 +21,9 @@ import { getCompanyFundamentals } from "@/lib/fundamentals/sec";
 import { computeMetrics } from "@/lib/fundamentals/metrics";
 import { parseRuleSet } from "@/lib/fundamentals/rules";
 import { fundamentalsLine, rulesLine } from "@/lib/fundamentals/prompt-brief";
+import { getScreenStore, getUniverse } from "@/lib/fundamentals/screen-store";
+import { withPrice, magicInputs } from "@/lib/fundamentals/metrics";
+import { evaluateRules } from "@/lib/fundamentals/rules";
 
 
 type AiRecommendation = {
@@ -1162,8 +1165,31 @@ async function buildPortfolioAiContext(portfolioId: string, userId: string) {
   // fundamental rules if it has any (else the Lynch growth preset), so the model reasons from
   // real numbers. Bounded and best-effort: a slow or missing filing never blocks the run.
   const fundamentalsFromSec: Record<string, { financials: string; rules: string }> = {};
+  // When the strategy has fundamental rules: the stocks that pass them today (from the screener's
+  // SEC data), best first by Greenblatt's Magic Formula rank, so new single-stock ideas come from
+  // names that actually meet the rules instead of the model's guesses.
+  let ruleCandidates: { ticker: string; name: string; sector: string | null; magic_rank: number; financials: string }[] = [];
   try {
     const strategyRules = parseRuleSet((latestStrategyVersion as { scanner_bounds_json?: { fundamental_rules?: unknown } | null } | null)?.scanner_bounds_json?.fundamental_rules);
+    if (strategyRules) {
+      const [store, universe] = await Promise.all([getScreenStore(), getUniverse(7 * 86_400_000)]);
+      const heldSet = new Set(valuation.valued_holdings.map((h) => h.ticker.toUpperCase().replace(".", "-")));
+      const passing = Object.values(store.rows).filter((r) => r.metrics.ttm.asOf && !heldSet.has(r.ticker)).map((r) => {
+        const u = universe.rows[r.ticker];
+        const m = withPrice(r.metrics, u?.price ?? null, u?.marketCap ?? null);
+        return { r, m, u, ev: evaluateRules(m, strategyRules), mi: magicInputs(m) };
+      }).filter((x) => x.ev.verdict === "passes");
+      const ey = [...passing].sort((a, b) => (b.mi?.earningsYield ?? -1) - (a.mi?.earningsYield ?? -1));
+      const roc = [...passing].sort((a, b) => (b.mi?.returnOnCapital ?? -1) - (a.mi?.returnOnCapital ?? -1));
+      const score = new Map<string, number>();
+      ey.forEach((x, i) => score.set(x.r.ticker, i));
+      roc.forEach((x, i) => score.set(x.r.ticker, (score.get(x.r.ticker) ?? 0) + i));
+      passing.sort((a, b) => score.get(a.r.ticker)! - score.get(b.r.ticker)!);
+      ruleCandidates = passing.slice(0, 15).map((x, i) => ({
+        ticker: x.r.ticker, name: x.r.name, sector: x.u?.sector ?? x.r.sector, magic_rank: i + 1,
+        financials: `${fundamentalsLine(x.m)}${x.mi ? `; earnings yield ${(x.mi.earningsYield * 100).toFixed(1)}%, return on capital ${(x.mi.returnOnCapital * 100).toFixed(0)}%` : ""}`,
+      }));
+    }
     const rulesName = strategyRules ? `${(activeAssignment as { strategies?: { name?: string } | null } | null)?.strategies?.name ?? "Strategy"}'s fundamental` : "Lynch growth";
     const stocks = valuation.valued_holdings
       .filter((h) => !["crypto", "cash", "manual", "option"].includes(String(h.asset_type ?? "").toLowerCase()))
@@ -1187,6 +1213,7 @@ async function buildPortfolioAiContext(portfolioId: string, userId: string) {
   return {
     generated_at: new Date().toISOString(),
     fundamentals_from_sec_filings: fundamentalsFromSec,
+    rule_passing_candidates: ruleCandidates,
     portfolio: {
       id: portfolio.id,
       name: portfolio.name,
@@ -1286,6 +1313,7 @@ async function callGrokForRecommendations(context: unknown, contextNote?: string
     "EVALUATION PROCESS — apply nine independent layers before any recommendation:",
     "(1) SECURITY ANALYSIS: Is this security fundamentally attractive? Earnings quality, growth, valuation, momentum, analyst revisions, catalysts, balance sheet. Evaluate independent of macro.",
     "(1b) VERIFIED FUNDAMENTALS: fundamentals_from_sec_filings holds each held stock's real TTM revenue, earnings, P/E, PEG, growth rates, margins, free cash flow and debt/equity from its SEC filings, plus how it does on the strategy's fundamental rules. Use these numbers for every claim about growth, valuation, margins, cash flow or debt, and never contradict them. If a holding fails the strategy's fundamental rules, say which and weigh it in the action and sizing; when proposing new names, prefer ones you expect to meet those rules and say which rule each might miss.",
+    "(1c) RULE-PASSING CANDIDATES: When rule_passing_candidates is non-empty, the strategy has fundamental rules and these are the stocks that pass them today, ranked by Magic Formula (cheapest high-return first), with verified numbers. Every new individual-stock BUY must come from this list; do not propose individual stocks outside it. Pick across different sectors rather than taking the top names blindly, respect the strategy's target structure (for example an index-fund core plus a small number of stocks), and explain each pick with its numbers. Index funds and ETFs are exempt from the rules.",
     "(2) STRATEGY FIT: Does it align with the user's selected strategy style, risk tolerance, and portfolio construction rules?",
     "(3) MACRO OVERLAY: How do current conditions affect HOW AGGRESSIVELY to express this conviction? The macro_overlay is a sizing and aggressiveness modifier — it does NOT veto attractive securities and does NOT justify HOLD for fundamentally sound positions. In constructive environments, macro supports deployment. In mixed environments, macro reduces sizing and increases selectivity — it does not eliminate participation. Only in genuinely hostile macro conditions (severe credit stress, systemic risk, deteriorating liquidity) should macro suppress participation broadly.",
     "(4) PORTFOLIO CONSTRUCTION INTELLIGENCE: Evaluate holdings as a portfolio system. The portfolio_construction context tells you concentration tolerance, whether high concentration is intentional, and which positions exceed their limit. NEVER penalize intentional concentration in a concentrated strategy. Only flag overweight positions in overweight_flags (>5% over limit). Distinguish structural positions (core long-term) from tactical positions (short-term catalyst) — never apply trim logic uniformly. Never exit a strategically-defined core position due to macro alone.",
