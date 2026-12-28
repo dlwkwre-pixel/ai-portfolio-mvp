@@ -77,12 +77,15 @@ function quality(f: CompanyFundamentals, price: number | null, shares: number | 
   }
   // ── Altman Z (manufacturing formula; not meaningful for banks and insurers) ──
   let altmanParts: Quality["altmanParts"] = null, altmanZ: number | null = null;
-  const bs = [...f.quarterly].reverse().find((p) => p.totalAssets && p.totalLiabilities) ?? (a0?.totalAssets ? a0 : null);
-  if (!f.financial && bs && a0 && bs.totalAssets && bs.totalLiabilities && bs.currentAssets != null && bs.currentLiabilities != null && bs.retainedEarnings != null && a0.operatingIncome != null && a0.revenue != null) {
+  // many companies never tag total liabilities: it's assets minus equity
+  const liab = (p: StatementPeriod) => p.totalLiabilities ?? (p.totalAssets != null && p.equity != null ? p.totalAssets - p.equity : null);
+  const bs = [...f.quarterly].reverse().find((p) => p.totalAssets && liab(p)) ?? (a0?.totalAssets && liab(a0) ? a0 : null);
+  const tl = bs ? liab(bs) : null;
+  if (!f.financial && bs && a0 && bs.totalAssets && tl && tl > 0 && bs.currentAssets != null && bs.currentLiabilities != null && bs.retainedEarnings != null && a0.operatingIncome != null && a0.revenue != null) {
     const ta = bs.totalAssets;
     const base = 1.2 * (bs.currentAssets - bs.currentLiabilities) / ta + 1.4 * bs.retainedEarnings / ta + 3.3 * a0.operatingIncome / ta + 1.0 * a0.revenue / ta;
-    altmanParts = { base, totalLiabilities: bs.totalLiabilities };
-    if (price != null && shares) altmanZ = base + 0.6 * (price * shares) / bs.totalLiabilities;
+    altmanParts = { base, totalLiabilities: tl };
+    if (price != null && shares) altmanZ = base + 0.6 * (price * shares) / tl;
   }
   // ── ROIC: after-tax operating profit ÷ (debt + equity), each fiscal year ──
   const last5 = a.slice(-5);
