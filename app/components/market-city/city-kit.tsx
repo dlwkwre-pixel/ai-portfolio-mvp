@@ -126,11 +126,12 @@ export function makeFacadeMaterial(o: FacadeOptions): THREE.MeshStandardMaterial
 }
 
 // A box shaft with the facade material framed to its own size.
-export function Shaft({ w, d, h, y = 0, x = 0, z = 0, wall = CITY_COLORS.concrete, glass, lit = 0.5, seed = 1, bay, floor, glassOnly, litColor, castShadow = true }: {
+export function Shaft({ w, d, h, y = 0, x = 0, z = 0, wall = CITY_COLORS.concrete, glass, lit = 0.5, seed = 1, bay, floor, glassOnly, litColor, frame, castShadow = true }: {
   w: number; d: number; h: number; y?: number; x?: number; z?: number; wall?: string; glass: string; lit?: number; seed?: number;
-  bay?: number; floor?: number; glassOnly?: boolean; litColor?: string; castShadow?: boolean;
+  bay?: number; floor?: number; glassOnly?: boolean; litColor?: string; frame?: [number, number]; castShadow?: boolean;
 }) {
-  const mat = useMemo(() => makeFacadeMaterial({ wall, glass, lit, seed, bay, floor, glassOnly, litColor }), [wall, glass, lit, seed, bay, floor, glassOnly, litColor]);
+  const f0 = frame?.[0], f1 = frame?.[1];
+  const mat = useMemo(() => makeFacadeMaterial({ wall, glass, lit, seed, bay, floor, glassOnly, litColor, frame: f0 != null && f1 != null ? [f0, f1] : undefined }), [wall, glass, lit, seed, bay, floor, glassOnly, litColor, f0, f1]);
   const ref = useRef<THREE.Mesh>(null);
   useLayoutEffect(() => {
     // the shaft's frame in world space (groups above only translate)
@@ -149,10 +150,12 @@ export function Shaft({ w, d, h, y = 0, x = 0, z = 0, wall = CITY_COLORS.concret
   );
 }
 
-export function RadialShaft({ r, h, y = 0, wall = CITY_COLORS.concrete, glass, lit = 0.5, seed = 1, segments = 28, topR }: {
+export function RadialShaft({ r, h, y = 0, wall = CITY_COLORS.concrete, glass, lit = 0.5, seed = 1, segments = 28, topR, bay, floor, frame }: {
   r: number; h: number; y?: number; wall?: string; glass: string; lit?: number; seed?: number; segments?: number; topR?: number;
+  bay?: number; floor?: number; frame?: [number, number];
 }) {
-  const mat = useMemo(() => makeFacadeMaterial({ wall, glass, lit, seed, radial: true, glassOnly: true }), [wall, glass, lit, seed]);
+  const f0 = frame?.[0], f1 = frame?.[1];
+  const mat = useMemo(() => makeFacadeMaterial({ wall, glass, lit, seed, radial: true, glassOnly: true, bay, floor, frame: f0 != null && f1 != null ? [f0, f1] : undefined }), [wall, glass, lit, seed, bay, floor, f0, f1]);
   const ref = useRef<THREE.Mesh>(null);
   useLayoutEffect(() => {
     const mesh = ref.current;
@@ -165,6 +168,94 @@ export function RadialShaft({ r, h, y = 0, wall = CITY_COLORS.concrete, glass, l
   return (
     <mesh ref={ref} position={[0, y + h / 2, 0]} material={mat} castShadow receiveShadow>
       <cylinderGeometry args={[topR ?? r, r, h, segments, 1]} />
+    </mesh>
+  );
+}
+
+// ── landmark look: curtain-wall glass + architectural lighting ───────────────
+// The interactive buildings get a sleeker skin than the background city: thin dark mullions, a
+// dark spandrel band between floors, deep reflective glass that mirrors the sky, fewer and softer
+// lit rooms. The score color comes from light (facade uplighting, edge lines, a ground glow, the
+// crown), not from tinting the glass brown.
+export const LANDMARK_SKIN = { wall: "#2b3a43", frame: [0.03, 0.22] as [number, number], bay: 0.46, floor: 0.36, lit: 0.3 };
+export function landmarkGlass(score: string): string {
+  return "#" + new THREE.Color("#1a3848").lerp(new THREE.Color(score), 0.14).getHexString();
+}
+
+let washTex: THREE.Texture | null = null;
+function washTexture(): THREE.Texture {
+  if (washTex) return washTex;
+  const c = document.createElement("canvas");
+  c.width = 4; c.height = 128;
+  const g = c.getContext("2d")!;
+  const grad = g.createLinearGradient(0, 128, 0, 0);   // bright at the base, fading up
+  grad.addColorStop(0, "rgba(255,255,255,0.9)");
+  grad.addColorStop(0.12, "rgba(255,255,255,0.42)");
+  grad.addColorStop(0.45, "rgba(255,255,255,0.1)");
+  grad.addColorStop(0.8, "rgba(255,255,255,0.02)");
+  grad.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = grad; g.fillRect(0, 0, 4, 128);
+  washTex = new THREE.CanvasTexture(c);
+  return washTex;
+}
+const washMats = new Map<string, THREE.Material>();
+function washMat(color: string, opacity: number) {
+  const k = `${color}|${opacity}`;
+  if (!washMats.has(k)) washMats.set(k, new THREE.MeshBasicMaterial({ map: washTexture(), color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide }));
+  return washMats.get(k)!;
+}
+
+// Light washing up each face from the base (score color), like a lit landmark at night.
+export function Uplight({ w, d, y0, h, color, opacity = 0.34, round = false }: { w: number; d: number; y0: number; h: number; color: string; opacity?: number; round?: boolean }) {
+  const mat = washMat(color, opacity);
+  if (round) {
+    return (
+      <mesh position={[0, y0 + h / 2, 0]} material={mat} raycast={() => {}} renderOrder={3}>
+        <cylinderGeometry args={[w / 2 + 0.03, w / 2 + 0.03, h, 36, 1, true]} />
+      </mesh>
+    );
+  }
+  const faces: [number, number, number, number][] = [[0, d / 2 + 0.012, w, 0], [0, -d / 2 - 0.012, w, Math.PI], [w / 2 + 0.012, 0, d, Math.PI / 2], [-w / 2 - 0.012, 0, d, -Math.PI / 2]];
+  return (
+    <group>
+      {faces.map(([x, z, len, ry], i) => (
+        <mesh key={i} position={[x, y0 + h / 2, z]} rotation={[0, ry, 0]} material={mat} raycast={() => {}} renderOrder={3}>
+          <planeGeometry args={[len, h]} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+// Vertical LED fins in the score color up each face (merged: one draw call), plus a soft halo at
+// the crown. Fins sit at the quarter lines so the corners keep their edge light.
+const finMats = new Map<string, THREE.Material>();
+export function LightFins({ w, d, y0, h, color, perFace = 2, crown = true }: { w: number; d: number; y0: number; h: number; color: string; perFace?: number; crown?: boolean }) {
+  if (!finMats.has(color)) finMats.set(color, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 1.6, toneMapped: false }));
+  const boxes = useMemo<BoxSpec[]>(() => {
+    const out: BoxSpec[] = [];
+    const t = 0.028, off = 0.016;
+    for (let i = 0; i < perFace; i++) {
+      const fx = -w / 2 + ((i + 1) * w) / (perFace + 1), fz = -d / 2 + ((i + 1) * d) / (perFace + 1);
+      out.push({ p: [fx, y0 + h / 2, d / 2 + off], s: [t, h, t] }, { p: [fx, y0 + h / 2, -d / 2 - off], s: [t, h, t] });
+      out.push({ p: [w / 2 + off, y0 + h / 2, fz], s: [t, h, t] }, { p: [-w / 2 - off, y0 + h / 2, fz], s: [t, h, t] });
+    }
+    return out;
+  }, [w, d, y0, h, perFace]);
+  return (
+    <group>
+      <MergedBoxes boxes={boxes} material={finMats.get(color)!} castShadow={false} />
+      {crown && <Halos points={[[0, y0 + h + 0.15, 0]]} color={color} size={Math.max(w, d) * 1.8} />}
+    </group>
+  );
+}
+
+// A pool of score-colored light on the ground around a landmark.
+export function GroundGlow({ r, color, opacity = 0.5 }: { r: number; color: string; opacity?: number }) {
+  return (
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]} raycast={() => {}} renderOrder={2}>
+      <circleGeometry args={[r, 40]} />
+      <meshBasicMaterial map={glowTexture()} color={color} transparent opacity={opacity} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
     </mesh>
   );
 }

@@ -3,7 +3,9 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { CITY_COLORS, EdgeLights, Halos, Ledge, MergedBoxes, Podium, RadialShaft, RoofKit, Shaft, tintGlass, type BoxSpec } from "./city-kit";
+import { CITY_COLORS, EdgeLights, GroundGlow, Halos, LANDMARK_SKIN, Ledge, LightFins, MergedBoxes, Podium, RadialShaft, RoofKit, Shaft, Uplight, landmarkGlass, tintGlass, type BoxSpec } from "./city-kit";
+
+const SKIN = { wall: LANDMARK_SKIN.wall, lit: LANDMARK_SKIN.lit, bay: LANDMARK_SKIN.bay, floor: LANDMARK_SKIN.floor, frame: LANDMARK_SKIN.frame };
 import { BUILDING_SCALE } from "./city-landmarks";
 import { RIVER, SIDEWALK, STREET_HALF, X_STREETS } from "@/lib/regime/city-layout";
 import { bandColor, buildingHeight } from "@/lib/regime/city-mapping";
@@ -34,6 +36,7 @@ export function MacroHall({ score, w, d }: Props) {
   useLayoutEffect(() => () => pediment.dispose(), [pediment]);
   return (
     <group>
+      <GroundGlow r={Math.max(w, d) * 1.1} color={tint} />
       {/* the hall, across the front */}
       <group position={[0, 0, d / 2 - hallD / 2]}>
         {/* steps */}
@@ -81,7 +84,9 @@ export function MacroHall({ score, w, d }: Props) {
       </group>
       {/* the tower behind */}
       <group position={[0, 0, towerZ]}>
-        <Shaft w={towerW} d={towerD} h={towerH} glass={tintGlass(tint, 0.42)} wall={CITY_COLORS.stone} lit={0.5} seed={11} />
+        <Shaft w={towerW} d={towerD} h={towerH} glass={landmarkGlass(tint)} seed={11} {...SKIN} />
+        <Uplight w={towerW} d={towerD} y0={hallH} h={(towerH - hallH) * 0.8} color={tint} />
+        <LightFins w={towerW} d={towerD} y0={hallH} h={towerH - hallH} color={tint} perFace={1} />
         <EdgeLights w={towerW} d={towerD} y0={hallH} y1={towerH} color={tint} />
         <group position={[0, towerH, 0]}>
           <Ledge w={towerW} d={towerD} y={0} />
@@ -154,9 +159,12 @@ export function GrowthTower({ score, w, d }: Props) {
   return (
     <group>
       <Podium w={w + 0.3} d={d + 0.3} h={podium} />
+      <GroundGlow r={Math.max(w, d) * 1.15} color={tint} />
       {tierParts.map((t) => (
         <group key={t.i}>
-          <Shaft y={t.y0} w={t.tw} d={t.td} h={t.h - 0.04} glass={tintGlass(tint, 0.42)} wall={CITY_COLORS.concrete} lit={0.55} seed={20 + t.i} />
+          <Shaft y={t.y0} w={t.tw} d={t.td} h={t.h - 0.04} glass={landmarkGlass(tint)} seed={20 + t.i} {...SKIN} />
+          <Uplight w={t.tw} d={t.td} y0={t.y0} h={(t.h - 0.04) * 0.8} color={tint} opacity={t.i ? 0.26 : 0.34} />
+          <LightFins w={t.tw} d={t.td} y0={t.y0} h={t.h - 0.04} color={tint} perFace={t.i ? 1 : 2} />
           <EdgeLights w={t.tw} d={t.td} y0={t.y0} y1={t.y0 + t.h - 0.04} color={tint} />
           <Ledge w={t.tw} d={t.td} y={t.y0 + t.h - 0.05} />
         </group>
@@ -169,7 +177,7 @@ export function GrowthTower({ score, w, d }: Props) {
         {Array.from({ length: floors + 1 }, (_, i) => (
           <mesh key={i} position={[0, (i / floors) * frameH, 0]} castShadow receiveShadow><boxGeometry args={[topW, 0.05, topD]} /><meshStandardMaterial color={CITY_COLORS.concreteDark} roughness={0.85} /></mesh>
         ))}
-        <Shaft y={0} w={topW - 0.04} d={topD - 0.04} h={frameH * 0.4} glass={tintGlass(tint, 0.42)} wall={CITY_COLORS.concrete} lit={0.3} seed={29} />
+        <Shaft y={0} w={topW - 0.04} d={topD - 0.04} h={frameH * 0.4} glass={landmarkGlass(tint)} seed={29} {...SKIN} lit={0.2} />
         {/* safety netting on one side, work lights inside */}
         <mesh position={[topW / 2 + 0.005, frameH * 0.7, 0]} rotation={[0, Math.PI / 2, 0]}>
           <planeGeometry args={[topD, frameH * 0.55]} />
@@ -236,11 +244,13 @@ export function LiquidityTower({ score, w, d, lotX, still = false }: Props & { l
   useLayoutEffect(() => () => edgeMat.dispose(), [edgeMat]);
   return (
     <group>
+      <GroundGlow r={Math.max(w, d) * 1.15} color={tint} />
       {/* round stone base */}
       <mesh position={[0, podium / 2, 0]} castShadow receiveShadow><cylinderGeometry args={[r + 0.18, r + 0.22, podium, 32]} /><meshStandardMaterial color={CITY_COLORS.stone} roughness={0.8} /></mesh>
       <mesh position={[0, podium * 0.45, 0]}><cylinderGeometry args={[r + 0.225, r + 0.225, podium * 0.4, 32, 1, true]} /><meshStandardMaterial color={CITY_COLORS.lit} emissive={CITY_COLORS.lit} emissiveIntensity={0.7} transparent opacity={0.9} /></mesh>
       {/* the curved glass tower, slightly tapered */}
-      <RadialShaft y={podium} r={r} topR={r * 0.86} h={shaftH} glass={tintGlass(tint, 0.48)} wall={CITY_COLORS.steelLight} lit={0.5} seed={41} segments={36} />
+      <RadialShaft y={podium} r={r} topR={r * 0.86} h={shaftH} glass={landmarkGlass(tint)} wall={LANDMARK_SKIN.wall} lit={LANDMARK_SKIN.lit} seed={41} segments={36} bay={0.42} floor={LANDMARK_SKIN.floor} frame={[0.03, 0.22]} />
+      <Uplight w={r * 2} d={r * 2} y0={podium} h={shaftH * 0.75} color={tint} round />
       {/* vertical light fins (score color) */}
       {[0, 1, 2, 3, 4, 5].map((i) => {
         const a = (i / 6) * Math.PI * 2 + 0.3, rr = r * 0.93 + 0.03;
@@ -310,7 +320,10 @@ export function InflationTower({ score, w, d }: Props) {
   return (
     <group>
       <Podium w={w + 0.26} d={d + 0.26} h={podium} />
-      <Shaft y={podium} w={w} d={d} h={shaftH} glass={tintGlass(tint, 0.42)} wall={CITY_COLORS.concrete} lit={0.5} seed={51} bay={0.36} />
+      <GroundGlow r={Math.max(w, d) * 1.2} color={tint} />
+      <Shaft y={podium} w={w} d={d} h={shaftH} glass={landmarkGlass(tint)} seed={51} {...SKIN} bay={0.4} />
+      <Uplight w={w} d={d} y0={podium} h={shaftH * 0.7} color={tint} />
+      <LightFins w={w} d={d} y0={podium} h={shaftH * 0.55} color={tint} perFace={1} crown={false} />
       <EdgeLights w={w} d={d} y0={podium} y1={podium + shaftH} color={tint} />
       {/* the gauge housing: a frame set into the front face */}
       <mesh position={[0, gaugeY, d / 2 + 0.02]} castShadow><boxGeometry args={[gaugeR * 2.5, gaugeR * 2.5, 0.06]} /><meshStandardMaterial color={CITY_COLORS.steel} metalness={0.5} roughness={0.4} /></mesh>
@@ -351,7 +364,10 @@ export function GeoTower({ score, w, d, still = false }: Props & { still?: boole
   return (
     <group>
       <Podium w={w + 0.26} d={d + 0.26} h={podium} />
-      <Shaft y={podium} w={w} d={d} h={shaftH} glass={tintGlass(tint, 0.42)} wall={CITY_COLORS.concrete} lit={0.45} seed={61} />
+      <GroundGlow r={Math.max(w, d) * 1.2} color={tint} />
+      <Shaft y={podium} w={w} d={d} h={shaftH} glass={landmarkGlass(tint)} seed={61} {...SKIN} />
+      <Uplight w={w} d={d} y0={podium} h={shaftH * 0.8} color={tint} />
+      <LightFins w={w} d={d} y0={podium} h={shaftH} color={tint} perFace={2} />
       <EdgeLights w={w} d={d} y0={podium} y1={top} color={tint} />
       <Ledge w={w} d={d} y={top} />
       <RoofKit w={w} d={d} y={top + 0.08} seed={61} tank={false} />

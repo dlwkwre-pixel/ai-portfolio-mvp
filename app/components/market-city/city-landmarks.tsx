@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import * as THREE from "three";
-import { CITY_COLORS, EdgeLights, Halos, Ledge, MergedBoxes, Podium, RoofKit, Shaft, tintGlass, type BoxSpec } from "./city-kit";
+import { CITY_COLORS, EdgeLights, GroundGlow, Halos, LANDMARK_SKIN, Ledge, MergedBoxes, Podium, RoofKit, Shaft, Uplight, landmarkGlass, type BoxSpec } from "./city-kit";
 import {
   DIMENSION_ORDER, bandColor, beaconColor, buildingHeight, towerHeight,
   type DimensionKey, type RegimeLevel,
@@ -41,10 +41,13 @@ export function RegimeTower({ score, level, dims }: { score: number; level: Regi
   return (
     <group>
       <Podium w={2.6} d={2.6} h={PODIUM_H} />
+      <GroundGlow r={2.6} color={beacon} opacity={0.55} />
       {bands.map((b, i) => (
         <group key={b.key}>
           {/* rooms lit in the band's score color: the band reads as colored light, not tinted mud */}
-          <Shaft y={b.y0} w={b.w} d={b.w} h={b.h - 0.06} glass={tintGlass(b.color, 0.22)} wall={CITY_COLORS.steelLight} lit={0.5} litColor={roomGlow(b.color)} seed={70 + i} bay={0.34} floor={0.32} glassOnly />
+          {/* each band: sleek glass, rooms lit in the band's score color */}
+          <Shaft y={b.y0} w={b.w} d={b.w} h={b.h - 0.06} glass={landmarkGlass(b.color)} wall={LANDMARK_SKIN.wall} lit={0.55} litColor={roomGlow(b.color)} seed={70 + i} bay={0.4} floor={0.32} frame={[0.03, 0.2]} />
+          <Uplight w={b.w} d={b.w} y0={b.y0} h={b.h - 0.06} color={b.color} opacity={0.2} />
           <EdgeLights w={b.w} d={b.w} y0={b.y0} y1={b.y0 + b.h - 0.06} color={b.color} intensity={2.6} />
           <Ledge w={b.w} d={b.w} y={b.y0 + b.h - 0.08} color={CITY_COLORS.concrete} />
           {/* a glowing belt in the band's score color: the stripe you read the tower by */}
@@ -130,7 +133,9 @@ export function StabilityTower({ score, w, d }: { score: number; w: number; d: n
   return (
     <group>
       <Podium w={w + 0.3} d={d + 0.3} h={podium} />
-      <Shaft y={podium} w={w} d={d} h={shaftH} glass={tintGlass(tint, 0.45)} wall={CITY_COLORS.concrete} lit={0.5} seed={31} />
+      <GroundGlow r={Math.max(w, d) * 1.15} color={tint} />
+      <Shaft y={podium} w={w} d={d} h={shaftH} glass={landmarkGlass(tint)} wall={LANDMARK_SKIN.wall} lit={LANDMARK_SKIN.lit} seed={31} bay={LANDMARK_SKIN.bay} floor={LANDMARK_SKIN.floor} frame={LANDMARK_SKIN.frame} />
+      <Uplight w={w + 0.14} d={d + 0.14} y0={podium} h={shaftH * 0.75} color={tint} />
       <Exoskeleton w={w} d={d} y0={podium} h={shaftH} color={CITY_COLORS.steelLight} edge={tint} />
       {/* crown: a set-back mechanical floor with louvres, then roof equipment */}
       <group position={[0, podium + shaftH, 0]}>
