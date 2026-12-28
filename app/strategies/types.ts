@@ -12,11 +12,15 @@ export type StrategyRow = {
   updated_at: string;
 };
 
+import type { FundamentalRuleSet } from "@/lib/fundamentals/rules";
+
 export type ScannerBounds = {
   min_avg_dollar_volume: number | null;
   max_daily_move_pct: number | null;
   market_cap_floor: number | null;
   notes: string | null;
+  // checks on the company's SEC financials (lib/fundamentals/rules.ts); null = none
+  fundamental_rules?: FundamentalRuleSet | null;
 };
 
 export type StrategyVersion = {

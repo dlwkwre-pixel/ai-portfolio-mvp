@@ -10,6 +10,7 @@ import type { StrategyAnalysis } from "@/app/api/strategies/analyze/route";
 import type { ImprovementResult } from "@/app/api/strategies/improve/route";
 import type { ScannerBoundsSuggestion } from "@/app/api/strategies/suggest-scanner-bounds/route";
 import BacktestPanel from "./backtest-panel";
+import FundamentalRulesPanel from "./fundamental-rules-panel";
 
 const STRATEGY_STYLES = ["Growth","Value","Blend","Dividend / Income","Quality","Index / Passive","Sector / Thematic","Momentum","Swing","Mean Reversion","Defensive","Balanced","Speculative","Options / Derivatives","Custom"];
 const RISK_LEVELS = ["Conservative", "Moderate", "Aggressive"];
@@ -801,11 +802,13 @@ function ScannerBoundsPanel({ card, onSaved }: { card: StrategyCard; onSaved: ()
       fd.set("cash_min_pct", String(v?.cash_min_pct ?? ""));
       fd.set("cash_max_pct", String(v?.cash_max_pct ?? ""));
       fd.set("prompt_text", v?.prompt_text ?? "");
-      fd.set("scanner_bounds_json", clear ? "" : JSON.stringify({
+      fd.set("scanner_bounds_json", clear ? JSON.stringify({ fundamental_rules: existing?.fundamental_rules ?? null }) : JSON.stringify({
         min_avg_dollar_volume: minVol ? Number(minVol) : null,
         max_daily_move_pct: maxMove ? Number(maxMove) : null,
         market_cap_floor: capFloor ? Number(capFloor) : null,
         notes: notes || null,
+        // keep the fundamental rules (they have their own panel)
+        fundamental_rules: existing?.fundamental_rules ?? null,
       }));
       await updateStrategy(fd);
       setSaved(true);
@@ -1318,6 +1321,7 @@ export default function StrategyCardItem({
                     onApplied={() => setSharedAnalysis(null)}
                   />
                   <ScannerBoundsPanel card={card} onSaved={() => router.refresh()} />
+                  <FundamentalRulesPanel card={card} />
                   <BacktestPanel card={card} />
                 </div>
 

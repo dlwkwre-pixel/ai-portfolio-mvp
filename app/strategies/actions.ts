@@ -4,22 +4,26 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { validateLength } from "@/lib/validation";
 import type { StrategyRow, StrategyVersion, ScannerBounds } from "./types";
+import { parseRuleSet, type FundamentalRuleSet } from "@/lib/fundamentals/rules";
 
 function parseScannerBounds(raw: string): ScannerBounds | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as Partial<ScannerBounds>;
+    const rules = parseRuleSet(parsed.fundamental_rules);
     const hasAnyValue =
       parsed.min_avg_dollar_volume != null ||
       parsed.max_daily_move_pct != null ||
       parsed.market_cap_floor != null ||
-      (parsed.notes && parsed.notes.trim());
+      (parsed.notes && parsed.notes.trim()) ||
+      rules != null;
     if (!hasAnyValue) return null;
     return {
       min_avg_dollar_volume: parsed.min_avg_dollar_volume ?? null,
       max_daily_move_pct: parsed.max_daily_move_pct ?? null,
       market_cap_floor: parsed.market_cap_floor ?? null,
       notes: parsed.notes ?? null,
+      fundamental_rules: rules,
     };
   } catch {
     return null;
@@ -305,4 +309,54 @@ export async function unarchiveStrategy(strategyId: string) {
     .eq("user_id", user.id);
 
   revalidatePath("/strategies");
+}
+// Save (or clear) a strategy's fundamental rules as a new version, everything else carried over.
+export async function saveStrategyRules(strategyId: string, ruleSet: FundamentalRuleSet | null): Promise<{ error?: string }> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Not signed in." };
+  const { data: strategy } = await supabase.from("strategies").select("id").eq("id", strategyId).eq("user_id", user.id).maybeSingle();
+  if (!strategy) return { error: "Strategy not found." };
+  const { data: latest } = await supabase.from("strategy_versions").select("*")
+    .eq("strategy_id", strategyId).order("version_number", { ascending: false }).limit(1).maybeSingle();
+  if (!latest) return { error: "Could not find the strategy's latest version." };
+  const clean = ruleSet ? parseRuleSet(ruleSet) : null;
+  if (ruleSet && !clean) return { error: "Those rules couldn't be read." };
+  const prevBounds = (latest.scanner_bounds_json as ScannerBounds | null) ?? null;
+  const bounds: ScannerBounds = {
+    min_avg_dollar_volume: prevBounds?.min_avg_dollar_volume ?? null,
+    max_daily_move_pct: prevBounds?.max_daily_move_pct ?? null,
+    market_cap_floor: prevBounds?.market_cap_floor ?? null,
+    notes: prevBounds?.notes ?? null,
+    fundamental_rules: clean,
+  };
+  const empty = bounds.min_avg_dollar_volume == null && bounds.max_daily_move_pct == null && bounds.market_cap_floor == null && !bounds.notes && !clean;
+  const { id: _id, created_at: _created, version_number, ...rest } = latest as Record<string, unknown> & { id: string; created_at: string; version_number: number };
+  void _id; void _created;
+  const { error } = await supabase.from("strategy_versions").insert({
+    ...rest, strategy_id: strategyId, version_number: Number(version_number) + 1, scanner_bounds_json: empty ? null : bounds,
+  });
+  if (error) return { error: error.message };
+  revalidatePath("/strategies");
+  revalidatePath("/research");
+  return {};
+}
+
+// The user's strategies that carry fundamental rules (for the Research rule check).
+export async function listStrategyRuleSets(): Promise<{ id: string; name: string; rules: FundamentalRuleSet }[]> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return [];
+  const { data: strategies } = await supabase.from("strategies").select("id, name").eq("user_id", user.id).eq("is_active", true);
+  if (!strategies || strategies.length === 0) return [];
+  const { data: versions } = await supabase.from("strategy_versions").select("strategy_id, version_number, scanner_bounds_json")
+    .in("strategy_id", strategies.map((s) => s.id)).order("version_number", { ascending: false });
+  const latest = new Map<string, unknown>();
+  for (const v of versions ?? []) if (!latest.has(v.strategy_id)) latest.set(v.strategy_id, v.scanner_bounds_json);
+  const out: { id: string; name: string; rules: FundamentalRuleSet }[] = [];
+  for (const st of strategies) {
+    const rules = parseRuleSet((latest.get(st.id) as ScannerBounds | null)?.fundamental_rules);
+    if (rules) out.push({ id: st.id, name: st.name, rules });
+  }
+  return out;
 }

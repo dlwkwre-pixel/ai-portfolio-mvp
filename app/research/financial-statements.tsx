@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, CartesianGrid } from "recharts";
 import type { CompanyFundamentals, StatementPeriod } from "@/lib/fundamentals/sec";
 import { computeMetrics } from "@/lib/fundamentals/metrics";
+import { evaluateRules, presetRuleSet, PRESETS, type FundamentalRuleSet, type RuleStatus } from "@/lib/fundamentals/rules";
+import { listStrategyRuleSets } from "@/app/strategies/actions";
 import { Button } from "@/app/components/ui-primitives";
 
 // A company's income statement, balance sheet and cash flow straight from its SEC filings,
@@ -74,7 +76,22 @@ function Stat({ label, value, hint, tone }: { label: string; value: string; hint
   );
 }
 
+const STATUS: Record<RuleStatus, { icon: string; color: string; word: string }> = {
+  pass: { icon: "✓", color: "var(--green)", word: "Pass" },
+  near: { icon: "≈", color: "var(--amber)", word: "Close" },
+  fail: { icon: "✕", color: "var(--red)", word: "Fail" },
+  na: { icon: "–", color: "var(--text-tertiary)", word: "n/a" },
+};
+
 export default function FinancialStatements({ ticker, price }: { ticker: string; price: number | null }) {
+  // Rule sets to check against: the user's strategies that have fundamental rules, plus the presets.
+  const [strategySets, setStrategySets] = useState<{ id: string; name: string; rules: FundamentalRuleSet }[]>([]);
+  const [setChoice, setSetChoice] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    listStrategyRuleSets().then((s) => { if (live) setStrategySets(s); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
   const [data, setData] = useState<CompanyFundamentals | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
@@ -96,6 +113,12 @@ export default function FinancialStatements({ ticker, price }: { ticker: string;
   }, [ticker]);
 
   const m = useMemo(() => (data ? computeMetrics(data, price) : null), [data, price]);
+  const choices = [
+    ...strategySets.map((s) => ({ id: `s:${s.id}`, name: s.name, rules: s.rules })),
+    ...(Object.keys(PRESETS) as (keyof typeof PRESETS)[]).map((id) => ({ id: `p:${id}`, name: `${PRESETS[id].name} (preset)`, rules: presetRuleSet(id) })),
+  ];
+  const chosen = choices.find((c) => c.id === setChoice) ?? choices[0];
+  const check = m && chosen ? evaluateRules(m, chosen.rules) : null;
   const loading = loadedFor !== ticker;
   const periods = data ? (view === "annual" ? data.annual : data.quarterly.slice(-8)) : [];
 
@@ -137,6 +160,40 @@ export default function FinancialStatements({ ticker, price }: { ticker: string;
             <Stat label="Net margin" value={pct(m.netMargin)} tone={m.netMarginTrend == null ? undefined : m.netMarginTrend.change >= 0 ? "up" : "down"}
               hint={m.netMarginTrend ? `${m.netMarginTrend.change >= 0 ? "Up" : "Down"} ${pct(Math.abs(m.netMarginTrend.change))} over 2 yrs` : "Last 12 months"} />
           </div>
+
+          {/* rule check */}
+          {check && (
+            <div style={{ marginBottom: "12px", padding: "10px 12px", borderRadius: "var(--radius-md)", border: "1px solid var(--border-subtle)", background: "var(--bg-elevated)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "6px" }}>
+                <span style={{ fontSize: "var(--text-sm)", fontWeight: 700, fontFamily: "var(--font-body)", color: check.verdict === "passes" ? "var(--green)" : check.verdict === "close" ? "var(--amber)" : check.verdict === "fails" ? "var(--text-primary)" : "var(--text-tertiary)" }}>
+                  {check.applicable === 0 ? "Not enough data to check" : `Passes ${check.passed} of ${check.applicable}${check.near ? ` · ${check.near} close` : ""}`}
+                </span>
+                <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "var(--text-xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>
+                  Rules
+                  <select value={chosen.id} onChange={(e) => setSetChoice(e.target.value)}
+                    style={{ minHeight: "36px", maxWidth: "200px", padding: "0 8px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border)", background: "var(--card-bg)", color: "var(--text-primary)", fontSize: "var(--text-xs)", fontFamily: "var(--font-body)" }}>
+                    {choices.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </label>
+              </div>
+              {check.results.map((r) => (
+                <div key={r.key} style={{ display: "grid", gridTemplateColumns: "20px minmax(0, 1fr) auto", gap: "8px", alignItems: "baseline", padding: "5px 0", borderTop: "1px solid var(--border-subtle)" }}>
+                  <span aria-label={STATUS[r.status].word} style={{ color: STATUS[r.status].color, fontWeight: 800, fontFamily: "var(--font-mono)", textAlign: "center" }}>{STATUS[r.status].icon}</span>
+                  <span style={{ minWidth: 0 }}>
+                    <span style={{ fontSize: "var(--text-xs)", color: "var(--text-primary)", fontFamily: "var(--font-body)", fontWeight: 600 }}>{r.label}</span>
+                    <span style={{ fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>{` · ${r.target}`}</span>
+                    {r.note && <span style={{ display: "block", fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", lineHeight: 1.4 }}>{r.note}</span>}
+                  </span>
+                  <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", color: STATUS[r.status].color, whiteSpace: "nowrap" }}>{r.actual}</span>
+                </div>
+              ))}
+              {strategySets.length === 0 && (
+                <div style={{ fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", marginTop: "6px" }}>
+                  Add fundamental rules to a strategy (Strategies → your strategy) to check stocks against your own limits.
+                </div>
+              )}
+            </div>
+          )}
 
           {/* view controls */}
           <div style={{ display: "flex", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", marginBottom: "8px" }}>
