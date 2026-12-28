@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import FinancialStatements from "./financial-statements";
 import { useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import AdviceDisclaimer from "@/app/components/advice-disclaimer";
@@ -1703,6 +1704,9 @@ function DetailView({
           </div>
         )}
       </div>
+
+      {/* Financial statements from SEC filings */}
+      <FinancialStatements ticker={result.ticker} price={result.quote.c > 0 ? result.quote.c : null} />
 
       {/* News */}
       <div style={{ padding: "4px 18px 6px", display: "flex", alignItems: "center", gap: "10px" }}>
