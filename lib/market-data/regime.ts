@@ -47,6 +47,9 @@ export type MarketSignals = {
   // callers of computeRegime() just fall back to the neutral score, same as any
   // other unavailable signal.
   geoConflictArticleCount?: number | null;
+  // Preferred: GDELT raw-event conflict share vs its own last 6 months (lib/market-data/gdelt-events.ts).
+  // percentile 0 = calmest day of the baseline, 100 = tensest.
+  geoTension?: { share: number; percentile: number | null } | null;
 };
 
 export type RegimeSnapshot = {
@@ -208,6 +211,11 @@ function scoreBreadth(ratio: number | null): number {
 // (see route.ts) → 0-100. Thresholds are a first-pass heuristic, not
 // empirically calibrated against a historical baseline — same caveat as the
 // scenario-signal GDELT scaling in app/api/scenarios/signals/route.ts.
+// Calm (low percentile of conflict share) scores high; the tensest days of the last 6 months low.
+function scoreGeoTension(percentile: number): number {
+  return clamp(Math.round(90 - percentile * 0.8), 10, 90);
+}
+
 function scoreGeopolitical(articleCount: number | null): number {
   if (articleCount === null) return 50; // neutral fallback, consistent with every other dimension
   if (articleCount < 15) return 85;
@@ -241,7 +249,9 @@ function computeDimensions(macro: MacroSignals, market: MarketSignals): Dimensio
   const volScore = scoreVolatility(market.impliedVolProxy);
   const breadthScore = scoreBreadth(market.marketBreadthRatio);
   const techLeadScore = scoreTechLeadership(market.techVsDefensiveRatio);
-  const geoScore = scoreGeopolitical(market.geoConflictArticleCount ?? null);
+  const geoScore = market.geoTension?.percentile != null
+    ? scoreGeoTension(market.geoTension.percentile)
+    : scoreGeopolitical(market.geoConflictArticleCount ?? null);
 
   // Macro: yield curve (40%), fed policy (35%), credit (25%)
   const macroScore = yieldScore * 0.4 + fedScore * 0.35 + creditScore * 0.25;
@@ -404,6 +414,14 @@ function breadthLabel(ratio: number | null): string {
   return `${pct}% advancing — narrow / deteriorating`;
 }
 
+function geoTensionLabel(t: { share: number; percentile: number | null }): string {
+  const share = `${(t.share * 100).toFixed(1)}% of world events are conflict (2h)`;
+  if (t.percentile == null) return `${share} — building a baseline`;
+  const p = t.percentile;
+  const word = p < 20 ? "calmer than usual" : p < 40 ? "a bit calmer than usual" : p < 60 ? "about normal" : p < 80 ? "a bit tenser than usual" : "tenser than usual";
+  return `${share} — ${word} for the last 6 months`;
+}
+
 function geopoliticalLabel(articleCount: number | null): string {
   if (articleCount === null) return "Unavailable";
   if (articleCount < 15) return `${articleCount} conflict/crisis articles (48h) — quiet`;
@@ -491,7 +509,7 @@ export function computeRegime(macro: MacroSignals, market: MarketSignals): Regim
       creditConditions: creditLabel(macro.creditSpread),
       marketBreadth: breadthLabel(market.marketBreadthRatio),
       sectorLeadership: sectorLeadershipLabel(market.techVsDefensiveRatio),
-      geopolitical: geopoliticalLabel(market.geoConflictArticleCount ?? null),
+      geopolitical: market.geoTension ? geoTensionLabel(market.geoTension) : geopoliticalLabel(market.geoConflictArticleCount ?? null),
     },
     dataQuality,
     calculatedAt: new Date().toISOString(),
