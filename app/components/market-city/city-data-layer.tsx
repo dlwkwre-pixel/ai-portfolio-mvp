@@ -4,7 +4,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { Html } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { CITY_COLORS, glowTexture } from "./city-kit";
+import { CITY_COLORS, MergedBoxes, glowTexture, type BoxSpec } from "./city-kit";
 import type { Lot } from "@/lib/regime/city-layout";
 import { SCENE_COLORS } from "@/lib/regime/city-mapping";
 
@@ -63,21 +63,21 @@ function railCurve(from: Lot, tower: Lot): THREE.CatmullRomCurve3 {
 function Rail({ curve }: { curve: THREE.CatmullRomCurve3 }) {
   const deck = useMemo(() => new THREE.TubeGeometry(curve, 40, 0.05, 6, false), [curve]);
   useLayoutEffect(() => () => deck.dispose(), [deck]);
-  const pylons = useMemo(() => {
+  const pylons = useMemo<BoxSpec[]>(() => {
     const n = Math.max(2, Math.round(curve.getLength() / 1.6));
-    return Array.from({ length: n }, (_, i) => curve.getPointAt((i + 0.5) / n));
+    return Array.from({ length: n }, (_, i) => {
+      const p = curve.getPointAt((i + 0.5) / n);
+      return { p: [p.x, p.y / 2, p.z] as [number, number, number], s: [0.06, p.y, 0.06] as [number, number, number] };
+    });
   }, [curve]);
+  const pylonMat = useMemo(() => new THREE.MeshStandardMaterial({ color: CITY_COLORS.steel, roughness: 0.5, metalness: 0.5 }), []);
+  useLayoutEffect(() => () => pylonMat.dispose(), [pylonMat]);
   return (
     <group raycast={() => {}}>
       <mesh geometry={deck} castShadow raycast={() => {}}>
         <meshStandardMaterial color={CITY_COLORS.steelLight} roughness={0.4} metalness={0.6} />
       </mesh>
-      {pylons.map((p, i) => (
-        <mesh key={i} position={[p.x, p.y / 2, p.z]} castShadow raycast={() => {}}>
-          <cylinderGeometry args={[0.028, 0.04, p.y, 6]} />
-          <meshStandardMaterial color={CITY_COLORS.steel} roughness={0.5} metalness={0.5} />
-        </mesh>
-      ))}
+      <MergedBoxes boxes={pylons} material={pylonMat} />
     </group>
   );
 }
@@ -109,7 +109,7 @@ function Train({ curve, color, phase, still }: { curve: THREE.CatmullRomCurve3; 
     <group raycast={() => {}}>
       {[0, 1, 2].map((i) => (
         <group key={i} ref={(g) => { cars.current[i] = g; }}>
-          <mesh castShadow raycast={() => {}}>
+          <mesh raycast={() => {}}>
             <boxGeometry args={[0.15, 0.13, 0.32]} />
             <meshStandardMaterial color={color} roughness={0.35} metalness={0.3} />
           </mesh>

@@ -339,13 +339,13 @@ function Traffic({ layout }: { layout: CityLayout }) {
   );
 }
 
-export function CityGround({ layout, density = 1 }: { layout: CityLayout; density?: number }) {
+export function CityGround({ layout, density = 1, wet = false }: { layout: CityLayout; density?: number; wet?: boolean }) {
   return (
     <group>
       {/* asphalt everywhere: the streets are the gaps between raised blocks */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow raycast={() => {}}>
         <planeGeometry args={[CITY_EXTENT * 2 + 160, CITY_EXTENT * 2 + 160]} />
-        <meshStandardMaterial color={CITY_COLORS.asphalt} roughness={0.5} metalness={0.12} envMapIntensity={0.6} />
+        <meshStandardMaterial color={CITY_COLORS.asphalt} roughness={wet ? 0.24 : 0.5} metalness={wet ? 0.22 : 0.12} envMapIntensity={wet ? 1.1 : 0.6} />
       </mesh>
       <Blocks />
       <Lawns />

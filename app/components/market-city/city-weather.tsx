@@ -1,132 +1,138 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import type { Weather } from "@/lib/regime/city-mapping";
+import { rng } from "@/lib/regime/city-layout";
 
-// The sky over the Market City = the overall regime level: clear (risk-on), light clouds
-// (constructive), overcast (cautious), rain (defensive), storm (risk-off). Motion is skipped when
-// `still` (reduced motion); the picture is the same, just not moving.
+// Weather = the overall regime level of the day on screen (clear … storm). It's data, so it says
+// so in the legend; it only ever dims the city a little, so everything stays readable.
+//   clear: nothing · light-cloud: a few soft high clouds · overcast: a cloud deck + more haze
+//   rain: streaks + wetter streets · storm: heavier rain + lightning
+// Scene materials: colors are constants.
 
-// 3D scene materials (constants)
-const STAR = "#e8f3ec", MOON = "#f4f1e0", CLOUD = "#3a4a43", CLOUD_DARK = "#26322d", RAIN = "#9fc2d6";
+export const WEATHER_DIM: Record<Weather, number> = { clear: 1, "light-cloud": 0.97, overcast: 0.88, rain: 0.82, storm: 0.76 };
+export const WEATHER_FOG: Record<Weather, number> = { clear: 1, "light-cloud": 1, overcast: 0.85, rain: 0.75, storm: 0.68 };
 
-function seeded(seed: number) {
-  let s = seed;
-  return () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+let cloudTex: THREE.Texture | null = null;
+function cloudTexture(): THREE.Texture {
+  if (cloudTex) return cloudTex;
+  const c = document.createElement("canvas");
+  c.width = 256; c.height = 128;
+  const g = c.getContext("2d")!;
+  const r = rng(7);
+  for (let i = 0; i < 26; i++) {
+    const x = 40 + r() * 176, y = 50 + r() * 40, rad = 18 + r() * 30;
+    const grad = g.createRadialGradient(x, y, 0, x, y, rad);
+    grad.addColorStop(0, "rgba(255,255,255,0.55)");
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = grad;
+    g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+  cloudTex = new THREE.CanvasTexture(c);
+  return cloudTex;
 }
 
-function Stars({ count }: { count: number }) {
-  const positions = useMemo(() => {
-    const rnd = seeded(11), arr = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      const a = rnd() * Math.PI * 2, r = 18 + rnd() * 14, y = 14 + rnd() * 10;
-      arr.set([Math.cos(a) * r, y, Math.sin(a) * r], i * 3);
-    }
-    return arr;
-  }, [count]);
-  return (
-    <points raycast={() => {}}>
-      <bufferGeometry><bufferAttribute attach="attributes-position" args={[positions, 3]} /></bufferGeometry>
-      <pointsMaterial color={STAR} size={0.12} sizeAttenuation transparent opacity={0.85} />
-    </points>
-  );
-}
-
-function Clouds({ count, dark, still }: { count: number; dark: boolean; still: boolean }) {
+function Clouds({ count, color, opacity, still }: { count: number; color: string; opacity: number; still: boolean }) {
   const group = useRef<THREE.Group>(null);
-  const puffs = useMemo(() => {
-    const rnd = seeded(29);
-    return Array.from({ length: count }, () => {
-      const a = rnd() * Math.PI * 2, r = 4 + rnd() * 12;
-      return { x: Math.cos(a) * r, z: Math.sin(a) * r, y: 11 + rnd() * 2.5, s: 1.2 + rnd() * 1.6 };
+  const clouds = useMemo(() => {
+    const r = rng(31);
+    // a ring well behind and above the city: always inside the frame's sky, never huge or clipped
+    return Array.from({ length: count }, (_, i) => {
+      const a = -Math.PI / 2 + (i / count - 0.5) * 2.4 + (r() - 0.5) * 0.2;
+      const rad = 70 + r() * 40;
+      return { x: Math.cos(a) * rad, z: Math.sin(a) * rad, y: 16 + r() * 14, s: 22 + r() * 18 };
     });
   }, [count]);
-  useFrame((_, dt) => { if (!still && group.current) group.current.rotation.y += dt * 0.012; });
+  useFrame((_, dt) => { if (!still && group.current) group.current.rotation.y += dt * 0.004; });
   return (
     <group ref={group}>
-      {puffs.map((p, i) => (
-        <group key={i} position={[p.x, p.y, p.z]} scale={p.s}>
-          {[[0, 0, 0, 1], [0.9, -0.15, 0.2, 0.75], [-0.85, -0.1, -0.15, 0.7], [0.2, 0.35, -0.3, 0.6]].map(([x, y, z, r], k) => (
-            <mesh key={k} position={[x, y, z]} raycast={() => {}}>
-              <sphereGeometry args={[r, 10, 8]} />
-              <meshStandardMaterial color={dark ? CLOUD_DARK : CLOUD} roughness={1} transparent opacity={dark ? 0.92 : 0.75} />
-            </mesh>
-          ))}
-        </group>
+      {clouds.map((c, i) => (
+        <sprite key={i} position={[c.x, c.y, c.z]} scale={[c.s, c.s * 0.42, 1]} raycast={() => {}}>
+          <spriteMaterial map={cloudTexture()} color={color} transparent opacity={opacity} depthWrite={false} fog={false} />
+        </sprite>
       ))}
     </group>
   );
 }
 
-// Falling streaks: one instanced mesh, positions advanced each frame through the mesh ref.
-function Rain({ count, still }: { count: number; still: boolean }) {
-  const ref = useRef<THREE.InstancedMesh>(null);
-  const drops = useMemo(() => {
-    const rnd = seeded(47);
-    return Array.from({ length: count }, () => ({ x: (rnd() - 0.5) * 34, z: (rnd() - 0.5) * 34, y: rnd() * 12, v: 9 + rnd() * 5 }));
-  }, [count]);
-  const ys = useRef<Float32Array | null>(null);
-  useLayoutEffect(() => {
-    ys.current = new Float32Array(drops.map((d) => d.y));
-    const mesh = ref.current;
-    if (!mesh) return;
-    const m = new THREE.Matrix4();
-    drops.forEach((d, i) => { m.makeTranslation(d.x, d.y, d.z); mesh.setMatrixAt(i, m); });
-    mesh.instanceMatrix.needsUpdate = true;
-  }, [drops]);
-  useFrame((_, dt) => {
-    const mesh = ref.current, y = ys.current;
-    if (still || !mesh || !y) return;
-    const m = new THREE.Matrix4();
-    for (let i = 0; i < drops.length; i++) {
-      y[i] -= drops[i].v * Math.min(dt, 0.05);
-      if (y[i] < 0) y[i] += 12;
-      m.makeTranslation(drops[i].x, y[i], drops[i].z);
-      mesh.setMatrixAt(i, m);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-  });
+// A flat deck of cloud over the far city (overcast and darker).
+function Deck({ color, opacity }: { color: string; opacity: number }) {
   return (
-    <instancedMesh ref={ref} args={[undefined, undefined, count]} raycast={() => {}}>
-      <boxGeometry args={[0.015, 0.45, 0.015]} />
-      <meshBasicMaterial color={RAIN} transparent opacity={0.55} />
-    </instancedMesh>
+    <mesh position={[0, 34, -40]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => {}}>
+      <circleGeometry args={[140, 48]} />
+      <meshBasicMaterial color={color} transparent opacity={opacity} depthWrite={false} fog={false} side={THREE.DoubleSide} />
+    </mesh>
   );
 }
 
-// A storm's lightning: at each strike, two quick flashes; the next strike 4–10 s later.
-// (Not when motion is reduced.)
-function Lightning({ still }: { still: boolean }) {
-  const light = useRef<THREE.PointLight>(null);
-  const strike = useRef({ next: 2, at: -10 });
-  useFrame((state) => {
-    const l = light.current;
-    if (!l || still) return;
-    const t = state.clock.elapsedTime, st = strike.current;
-    if (t >= st.next) { st.at = t; st.next = t + 4 + Math.random() * 6; }
-    const age = t - st.at;
-    l.intensity = age < 0.08 || (age > 0.15 && age < 0.24) ? 60 : 0;
+// Rain: falling streaks in a box around the main district (not around the whole world).
+function Rain({ count, still, heavy }: { count: number; still: boolean; heavy: boolean }) {
+  const ref = useRef<THREE.LineSegments>(null);
+  const box = { x: 30, y: 22, z: 26 };
+  // drop state lives in a ref (mutated every frame); the parent remounts Rain if `count` changes
+  const drops = useRef(Array.from({ length: count }, (_, i) => {
+    const r = rng(77 + i);
+    return { x: (r() - 0.5) * box.x * 2, y: r() * box.y, z: -14 + (r() - 0.5) * box.z * 2, v: 14 + r() * 8 };
+  }));
+  const [positions] = useState(() => new Float32Array(count * 6));
+  const len = heavy ? 0.9 : 0.6;
+  const write = () => {
+    const attr = ref.current?.geometry.attributes.position as THREE.BufferAttribute | undefined;
+    if (!attr) return;
+    const arr = attr.array as Float32Array;
+    drops.current.forEach((d, i) => {
+      arr[i * 6] = d.x; arr[i * 6 + 1] = d.y; arr[i * 6 + 2] = d.z;
+      arr[i * 6 + 3] = d.x + 0.06; arr[i * 6 + 4] = d.y + len; arr[i * 6 + 5] = d.z;
+    });
+    attr.needsUpdate = true;
+  };
+  useLayoutEffect(write);
+  useFrame((_, dt) => {
+    if (still) return;
+    const step = Math.min(dt, 0.05);
+    drops.current.forEach((d) => { d.y -= d.v * step; if (d.y < 0) d.y += box.y; });
+    write();
   });
-  return <pointLight ref={light} position={[4, 16, -6]} intensity={0} distance={60} color="#dfe9ff" />;
+  return (
+    <lineSegments ref={ref} raycast={() => {}} frustumCulled={false}>
+      <bufferGeometry><bufferAttribute attach="attributes-position" args={[positions, 3]} /></bufferGeometry>
+      <lineBasicMaterial color="#cfe3ef" transparent opacity={heavy ? 0.5 : 0.36} depthWrite={false} />
+    </lineSegments>
+  );
 }
 
-export default function CityWeather({ weather, still, lowPower }: { weather: Weather; still: boolean; lowPower: boolean }) {
-  if (weather === "clear") {
-    return (
-      <group>
-        <Stars count={lowPower ? 140 : 260} />
-        <mesh position={[-14, 17, -16]} raycast={() => {}}><sphereGeometry args={[1.1, 18, 14]} /><meshBasicMaterial color={MOON} toneMapped={false} /></mesh>
-      </group>
-    );
-  }
-  const clouds = weather === "light-cloud" ? 5 : weather === "overcast" ? 11 : 13;
+// Lightning: a double flash every few seconds, lighting the sky and the city from above.
+function Lightning({ still }: { still: boolean }) {
+  const light = useRef<THREE.DirectionalLight>(null);
+  const next = useRef(3);
+  const flashAt = useRef(-10);
+  useFrame((s) => {
+    if (!light.current) return;
+    const t = s.clock.elapsedTime;
+    if (!still && t > next.current) { flashAt.current = t; next.current = t + 4 + ((t * 9301) % 6); }
+    const k = t - flashAt.current;
+    const on = k >= 0 && (k < 0.08 || (k > 0.16 && k < 0.26));
+    light.current.intensity = on ? 2.6 : 0;
+  });
+  return <directionalLight ref={light} position={[-10, 40, -30]} color="#dfe9ff" intensity={0} />;
+}
+
+export default function CityWeather({ weather, still, low }: { weather: Weather; still: boolean; low: boolean }) {
+  if (weather === "clear") return null;
+  const n = low ? 0.5 : 1;
   return (
     <group>
-      {weather === "light-cloud" && <Stars count={lowPower ? 70 : 120} />}
-      <Clouds count={lowPower ? Math.ceil(clouds * 0.6) : clouds} dark={weather !== "light-cloud"} still={still} />
-      {(weather === "rain" || weather === "storm") && <Rain count={lowPower ? 220 : 520} still={still} />}
+      {weather === "light-cloud" && <Clouds count={7} color="#e8eef2" opacity={0.75} still={still} />}
+      {weather === "overcast" && (<><Deck color="#5b6f78" opacity={0.55} /><Clouds count={12} color="#b8c4ca" opacity={0.8} still={still} /></>)}
+      {(weather === "rain" || weather === "storm") && (
+        <>
+          <Deck color={weather === "storm" ? "#3d4a52" : "#4f6069"} opacity={0.7} />
+          <Clouds count={14} color={weather === "storm" ? "#8b979d" : "#a3afb5"} opacity={0.85} still={still} />
+          <Rain key={`${weather}-${n}`} count={Math.round((weather === "storm" ? 2200 : 1400) * n)} still={still} heavy={weather === "storm"} />
+        </>
+      )}
       {weather === "storm" && <Lightning still={still} />}
     </group>
   );

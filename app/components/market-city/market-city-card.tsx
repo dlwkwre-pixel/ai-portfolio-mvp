@@ -12,7 +12,7 @@ import { insightsFor, readingLine } from "@/lib/regime/city-insights";
 import CityOfficePanel from "./city-office-panel";
 import { buildOfficeData, type MonitorId } from "./office-data";
 import {
-  DIMENSION_LABELS, DIMENSION_ORDER, bandFor, dimensionMeaning, isLimited, levelForScore,
+  DIMENSION_LABELS, DIMENSION_ORDER, WEATHER_LABEL, bandFor, dimensionMeaning, isLimited, levelForScore, weatherFor,
   type DimensionKey, type RegimeLevel,
 } from "@/lib/regime/city-mapping";
 
@@ -251,6 +251,7 @@ export default function MarketRegimePanel() {
           <div style={{ display: "flex", alignItems: "baseline", gap: "8px" }}>
             <span style={{ fontSize: "20px", fontFamily: "var(--font-display)", fontWeight: 700, color: tone }}>{regime.label}</span>
             <span style={{ fontSize: "var(--text-sm)", fontFamily: "var(--font-mono)", color: tone }}>{`${regime.score}/100`}</span>
+            <span style={{ fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)" }}>{`· ${WEATHER_LABEL[weatherFor(viewingPast && point ? levelForScore(point.score) : regime.level)]}`}</span>
           </div>
           {viewingPast && point && (
             <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginTop: "4px", fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontFamily: "var(--font-body)" }}>
@@ -291,7 +292,7 @@ export default function MarketRegimePanel() {
       )}
 
       {/* the city */}
-      <div ref={stageRef} style={{ position: "relative", height: "clamp(440px, 56vw, 560px)", background: "var(--dark-panel)", touchAction: "pan-y" }}>
+      <div ref={stageRef} className="city-stage" style={{ position: "relative", background: "var(--dark-panel)", touchAction: "pan-y" }}>
         <SceneBoundary fallback={<div style={{ padding: "16px", color: "var(--text-secondary)", fontSize: "var(--text-xs)" }}>The city couldn&apos;t load on this device. <button type="button" onClick={() => writeView("simple")} style={{ background: "none", border: "none", color: "var(--brand-blue)", cursor: "pointer", fontSize: "inherit" }}>Use the simple view</button></div>}>
           <MarketCityScene score={sceneScore} level={viewingPast ? levelForScore(point!.score) : regime.level} label={viewingPast ? point!.label : regime.label} dimensions={sceneDims}
             changes={moves.map((c) => ({ key: c.key, delta: c.delta, from: c.from, to: c.to }))} changeLabel={period} readings={readingLines}
@@ -311,10 +312,10 @@ export default function MarketRegimePanel() {
           </div>
         )}
         {office && officeData && !monitor && !detailsOpen && (
-          <div aria-hidden className="city-office-hint">Click a monitor to read it · drag to look around</div>
+          <div className="city-office-hint">{`${officeData.decorNote} Click a monitor to read it.`}</div>
         )}
         {office && officeData && monitor && (
-          <CityOfficePanel data={officeData} monitor={monitor} onClose={() => setMonitor(null)} onPick={setMonitor} />
+          <CityOfficePanel data={officeData} monitor={monitor} onClose={() => setMonitor(null)} onPick={setMonitor} still={reduced} />
         )}
         <div aria-hidden style={{ position: "absolute", inset: 0, background: "var(--dark-panel)", opacity: fade ? 1 : 0, transition: `opacity ${reduced ? 0 : 220}ms ease`, pointerEvents: "none", zIndex: 70 }} />
         {/* dock */}
@@ -359,6 +360,8 @@ export default function MarketRegimePanel() {
               <li><strong>Beams</strong>: only on parts that moved since the previous saved day: <span style={{ color: "var(--green)" }}>green ▲ up</span>, <span style={{ color: "var(--red)" }}>red ▼ down</span>; taller = bigger move.</li>
               <li><strong>Trains</strong>: each part&apos;s line into the tower, because it feeds the overall score. Train color = that part&apos;s score color. Parts don&apos;t affect each other.</li>
               <li><strong>Labels</strong>: name, score and the most useful raw reading.</li>
+              <li><strong>Weather</strong>: the overall level: clear (Risk-On), light clouds (Constructive), overcast (Cautious), rain (Defensive), storm (Risk-Off).</li>
+              <li><strong>Offices</strong>: step into any building. Its signature piece (aquarium, seismograph, map…) shows a real reading, and the room&apos;s mood follows its score.</li>
             </ul>
             <p className="muted">Decoration only</p>
             <ul><li>Lit windows, cars, streetlights, flowing water, the turning globe and the slow camera drift.</li></ul>
@@ -395,6 +398,8 @@ export default function MarketRegimePanel() {
             </button>
           ))}
           <style>{`
+            .city-stage { height: clamp(440px, 56vw, 560px); }
+            @media (max-width: 560px) { .city-stage { height: min(560px, 72vh); min-height: 460px; } }
             .city-banners { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 18px 10px; }
             .city-banner { display: flex; gap: 8px; align-items: baseline; padding: 6px 10px; border-radius: var(--radius-md); background: var(--bg-elevated); border: 1px solid var(--border-subtle); font-size: var(--text-xs); color: var(--text-secondary); font-family: var(--font-body); line-height: 1.4; }
             .city-banner-k { flex-shrink: 0; font-size: var(--text-2xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); }
@@ -420,9 +425,8 @@ export default function MarketRegimePanel() {
             .city-ob-btn:hover, .city-ob-btn[aria-pressed="true"] { background: rgba(255,255,255,0.18); }
             .city-ob-btn:focus-visible { outline: 2px solid var(--brand-blue); outline-offset: 1px; }
             .city-ob-title { color: #eef5f3; font-family: var(--font-body); font-size: var(--text-sm); font-weight: 700; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-            @media (max-width: 560px) { .city-ob-wide { display: none; } .city-ob-btn { padding: 0 10px; min-width: 44px; min-height: 44px; } .city-office-bar { gap: 4px; } .city-office-hint { white-space: normal; text-align: center; width: max-content; max-width: calc(100% - 24px); } }
-            .city-office-hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 61; padding: 6px 12px; border-radius: var(--radius-full); background: rgba(9,20,26,0.7); color: #dfe9e6; font-family: var(--font-body); font-size: var(--text-2xs); white-space: nowrap; pointer-events: none; }
-            .city-office-panel { top: 62px; bottom: auto; max-height: calc(100% - 76px); }
+            @media (max-width: 560px) { .city-ob-wide { display: none; } .city-ob-btn { padding: 0 10px; min-width: 44px; min-height: 44px; } .city-office-bar { gap: 4px; } }
+            .city-office-hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 61; padding: 6px 12px; border-radius: var(--radius-lg); background: rgba(9,20,26,0.72); color: #dfe9e6; font-family: var(--font-body); font-size: var(--text-2xs); line-height: 1.45; text-align: center; width: max-content; max-width: calc(100% - 24px); pointer-events: none; }
             .city-part { min-height: 36px; padding: 0 10px; border-radius: var(--radius-full); border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text-secondary); font-family: var(--font-body); font-size: var(--text-xs); cursor: pointer; }
             .city-part[aria-pressed="true"] { border-color: var(--brand-blue); background: rgba(14,165,160,0.12); color: var(--text-primary); }
             .city-part:focus-visible { outline: 2px solid var(--brand-blue); outline-offset: 2px; }`}</style>

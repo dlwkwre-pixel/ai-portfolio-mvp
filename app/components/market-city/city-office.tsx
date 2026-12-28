@@ -3,9 +3,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFrame, type ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
-import { BankersLamp, CoffeeCup, Globe, Plant, useFloorTexture } from "@/app/planning/vault-office";
+import { BankersLamp, CoffeeCup, Plant, useFloorTexture } from "@/app/planning/vault-office";
 import type { MonitorId, OfficeData } from "./office-data";
 import { OFFICE_ORIGIN } from "./office-constants";
+import OfficeDecor, { OFFICE_FINISH, moodFor, type Mood } from "./office-decor";
 
 // An office inside a landmark: a warm room at human scale (1 unit = 1 m) with the real city
 // outside the window (a capture of the city from that building, looking at the Regime Tower), a
@@ -182,7 +183,7 @@ function Monitor({ id, data, position, rotY, onMonitor }: { id: MonitorId; data:
 }
 
 // ── the analyst: an original stylized figure, seated, with a subtle idle loop ─
-function Analyst({ still, shirt }: { still: boolean; shirt: string }) {
+function Analyst({ still, shirt, mood }: { still: boolean; shirt: string; mood: Mood }) {
   const torso = useRef<THREE.Group>(null);
   const head = useRef<THREE.Group>(null);
   const handL = useRef<THREE.Group>(null);
@@ -191,7 +192,7 @@ function Analyst({ still, shirt }: { still: boolean; shirt: string }) {
   useFrame((state) => {
     if (still) return;
     const t = state.clock.elapsedTime;
-    if (torso.current) torso.current.scale.set(1, 1 + Math.sin(t * 1.6) * 0.012, 1);
+    if (torso.current) torso.current.scale.set(1, 1 + Math.sin(t * (mood === "unfavorable" ? 2.4 : 1.6)) * 0.012, 1);
     // glance from monitor to monitor every few seconds
     const goal = looks[Math.floor(t / 3.2) % looks.length];
     if (head.current) {
@@ -199,8 +200,10 @@ function Analyst({ still, shirt }: { still: boolean; shirt: string }) {
       head.current.rotation.x = -0.12 + Math.sin(t * 0.7) * 0.02;
     }
     // typing
-    if (handL.current) handL.current.position.y = Math.max(0, Math.sin(t * 9)) * 0.012;
-    if (handR.current) handR.current.position.y = Math.max(0, Math.sin(t * 9 + 1.7)) * 0.012;
+    // typing: brisk when things are bad, unhurried when they're good
+    const sp = mood === "unfavorable" ? 14 : mood === "favorable" ? 5 : 9;
+    if (handL.current) handL.current.position.y = Math.max(0, Math.sin(t * sp)) * 0.012;
+    if (handR.current) handR.current.position.y = Math.max(0, Math.sin(t * sp + 1.7)) * 0.012;
   });
   const skin = "#c99a78", hair = "#2b2018", trousers = "#2c3338";
   return (
@@ -213,7 +216,8 @@ function Analyst({ still, shirt }: { still: boolean; shirt: string }) {
           <mesh position={[x, 0.05, -0.44]} castShadow><boxGeometry args={[0.09, 0.06, 0.2]} /><meshStandardMaterial color="#1d1f21" roughness={0.6} /></mesh>
         </group>
       ))}
-      <group ref={torso} position={[0, 0.58, 0]}>
+      {/* posture: leaning back when favorable, hunched toward the screens when not */}
+      <group ref={torso} position={[0, 0.58, 0]} rotation={[mood === "favorable" ? 0.1 : mood === "unfavorable" ? -0.14 : 0, 0, 0]}>
         <mesh position={[0, 0.27, -0.02]} rotation={[-0.12, 0, 0]} castShadow><capsuleGeometry args={[0.16, 0.3, 6, 14]} /><meshStandardMaterial color={shirt} roughness={0.75} /></mesh>
         {/* collar */}
         <mesh position={[0, 0.5, -0.04]}><torusGeometry args={[0.07, 0.022, 6, 16]} /><meshStandardMaterial color="#e9e4da" /></mesh>
@@ -300,6 +304,10 @@ export default function CityOffice({ data, cityView, onMonitor, still }: {
   const floor = useFloorTexture([W / 2.5, D / 2.5]);
   const [sky] = useState(fallbackSky);
   const accent = data.color;
+  const finish = OFFICE_FINISH[data.key];
+  const mood = moodFor(data);
+  // mood lighting: bright and warm when favorable, dimmer and cooler when not
+  const light = mood === "favorable" ? { main: 6.2, color: "#ffe4b8", fill: 2.8 } : mood === "mixed" ? { main: 5, color: "#ffe2b8", fill: 2.4 } : { main: 3.4, color: "#d9e2f0", fill: 1.6 };
   const monitors: MonitorId[] = data.key === "tower" ? ["score", "feeds", "history", "signals"] : ["score", "history", "signals", "feeds"];
   return (
     <group position={OFFICE_ORIGIN}>
@@ -310,9 +318,9 @@ export default function CityOffice({ data, cityView, onMonitor, still }: {
       {/* walls: back (behind the camera), left, right — warm plaster over walnut wainscot */}
       {([[0, D / 2, W, Math.PI], [-W / 2, 0, D, Math.PI / 2], [W / 2, 0, D, -Math.PI / 2]] as const).map(([x, z, len, ry], i) => (
         <group key={i} position={[x, 0, z]} rotation={[0, ry, 0]}>
-          <mesh position={[0, H / 2, 0]} receiveShadow><planeGeometry args={[len, H]} /><meshStandardMaterial color="#e2dacb" roughness={0.9} /></mesh>
-          <mesh position={[0, 0.5, 0.02]} receiveShadow><boxGeometry args={[len, 1.0, 0.03]} /><meshStandardMaterial color="#5a3a26" roughness={0.55} /></mesh>
-          <mesh position={[0, 1.02, 0.04]}><boxGeometry args={[len, 0.04, 0.05]} /><meshStandardMaterial color="#3d2616" /></mesh>
+          <mesh position={[0, H / 2, 0]} receiveShadow><planeGeometry args={[len, H]} /><meshStandardMaterial color={finish.wall} roughness={0.9} /></mesh>
+          <mesh position={[0, 0.5, 0.02]} receiveShadow><boxGeometry args={[len, 1.0, 0.03]} /><meshStandardMaterial color={finish.wainscot} roughness={0.55} /></mesh>
+          <mesh position={[0, 1.02, 0.04]}><boxGeometry args={[len, 0.04, 0.05]} /><meshStandardMaterial color={finish.trim} /></mesh>
         </group>
       ))}
       {/* window wall: floor-to-ceiling glass, mullions, and the city beyond */}
@@ -333,8 +341,8 @@ export default function CityOffice({ data, cityView, onMonitor, still }: {
       {[-1.2, 1.2].map((x) => (
         <mesh key={x} position={[x, H - 0.01, 0.2]} rotation={[Math.PI / 2, 0, 0]}><planeGeometry args={[0.18, 2.6]} /><meshBasicMaterial color="#fff1d6" toneMapped={false} /></mesh>
       ))}
-      <pointLight position={[0, H - 0.3, 0.6]} intensity={5} distance={7} color="#ffe2b8" castShadow={false} />
-      <pointLight position={[-1.8, H - 0.4, -0.8]} intensity={2.4} distance={5} color="#ffd9a8" />
+      <pointLight position={[0, H - 0.3, 0.6]} intensity={light.main} distance={7} color={light.color} castShadow={false} />
+      <pointLight position={[-1.8, H - 0.4, -0.8]} intensity={light.fill} distance={5} color={light.color} />
       <hemisphereLight args={["#ffe7c8", "#3a2a1e", 0.35]} position={[0, H, 0]} />
 
       {/* the desk: walnut top, steel legs, four monitors in an arc */}
@@ -357,11 +365,11 @@ export default function CityOffice({ data, cityView, onMonitor, still }: {
 
       <group position={[0, 0, -0.32]}>
         <OfficeChair />
-        <group position={[0, 0, 0.02]}><Analyst still={still} shirt="#2f6b6e" /></group>
+        <group position={[0, 0, 0.02]}><Analyst still={still} shirt="#2f6b6e" mood={mood} /></group>
       </group>
 
       <Shelf position={[W / 2 - 0.2, 0, 0.6]} accent={accent} />
-      <group scale={0.8}><Globe position={[-W / 2 / 0.8 + 0.8, 0, 0.9]} /></group>
+      <OfficeDecor data={data} still={still} />
       <Plant position={[-W / 2 + 0.45, 0, -D / 2 + 0.5]} />
       <Plant position={[W / 2 - 0.45, 0, -D / 2 + 0.5]} />
     </group>

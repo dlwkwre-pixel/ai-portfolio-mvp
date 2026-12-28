@@ -3,7 +3,7 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { CITY_COLORS, EdgeLights, Halos, Ledge, Podium, RadialShaft, RoofKit, Shaft, tintGlass } from "./city-kit";
+import { CITY_COLORS, EdgeLights, Halos, Ledge, MergedBoxes, Podium, RadialShaft, RoofKit, Shaft, tintGlass, type BoxSpec } from "./city-kit";
 import { BUILDING_SCALE } from "./city-landmarks";
 import { RIVER, SIDEWALK, STREET_HALF, X_STREETS } from "@/lib/regime/city-layout";
 import { bandColor, buildingHeight } from "@/lib/regime/city-mapping";
@@ -100,24 +100,20 @@ export function MacroHall({ score, w, d }: Props) {
 function Crane({ height, jib }: { height: number; jib: number }) {
   const seg = 0.34, n = Math.max(3, Math.round(height / seg)), s = 0.16;
   const yellow = "#f2b530";
+  const latticeMat = useMemo(() => new THREE.MeshStandardMaterial({ color: yellow, roughness: 0.5 }), []);
+  useLayoutEffect(() => () => latticeMat.dispose(), [latticeMat]);
+  // lattice mast: 4 chords + zig-zag lacing on each face, merged into one mesh
+  const lattice = useMemo<BoxSpec[]>(() => {
+    const out: BoxSpec[] = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => ({ p: [a * s / 2, height / 2, b * s / 2], s: [0.03, height, 0.03] }));
+    const sh = height / n;
+    for (let i = 0; i < n; i++) for (const ry of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+      out.push({ p: [Math.sin(ry) * s / 2, (i + 0.5) * sh, Math.cos(ry) * s / 2], s: [Math.hypot(s, sh), 0.012, 0.012], r: [0, ry, (i % 2 ? 1 : -1) * Math.atan2(sh, s)], order: "YXZ" });
+    }
+    return out;
+  }, [height, n]);
   return (
     <group>
-      {/* lattice mast: 4 chords + zig-zag lacing on each face */}
-      {[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => (
-        <mesh key={`${a}${b}`} position={[a * s / 2, height / 2, b * s / 2]}><boxGeometry args={[0.03, height, 0.03]} /><meshStandardMaterial color={yellow} roughness={0.5} /></mesh>
-      ))}
-      {Array.from({ length: n }, (_, i) => (
-        <group key={i} position={[0, (i + 0.5) * (height / n), 0]}>
-          {[0, Math.PI / 2, Math.PI, -Math.PI / 2].map((ry) => (
-            <group key={ry} rotation={[0, ry, 0]}>
-              <mesh position={[0, 0, s / 2]} rotation={[0, 0, (i % 2 ? 1 : -1) * Math.atan2(height / n, s)]}>
-                <boxGeometry args={[Math.hypot(s, height / n), 0.012, 0.012]} />
-                <meshStandardMaterial color={yellow} roughness={0.5} />
-              </mesh>
-            </group>
-          ))}
-        </group>
-      ))}
+      <MergedBoxes boxes={lattice} material={latticeMat} />
       {/* slewing unit, cab, jib, counter-jib, counterweights, A-frame, hook */}
       <group position={[0, height, 0]}>
         <mesh position={[0, 0.05, 0]}><boxGeometry args={[0.24, 0.1, 0.24]} /><meshStandardMaterial color={yellow} /></mesh>

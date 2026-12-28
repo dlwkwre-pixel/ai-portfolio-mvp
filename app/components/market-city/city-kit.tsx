@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { rng } from "@/lib/regime/city-layout";
 
 // Market City building kit: one facade material that draws inset windows, floor lines and warm
@@ -210,23 +211,16 @@ export function EdgeLights({ w, d, y0, y1, color, intensity = 2.2, ring = true }
   const h = y1 - y0, t = 0.045;
   const mat = useMemo(() => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: intensity, toneMapped: false }), [color, intensity]);
   useLayoutEffect(() => () => mat.dispose(), [mat]);
-  return (
-    <group>
-      {[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([sx, sz]) => (
-        <mesh key={`${sx}${sz}`} position={[sx * (w / 2 + t / 3), y0 + h / 2, sz * (d / 2 + t / 3)]} material={mat}>
-          <boxGeometry args={[t, h, t]} />
-        </mesh>
-      ))}
-      {ring && (
-        <>
-          <mesh position={[0, y1, d / 2 + t / 3]} material={mat}><boxGeometry args={[w + t, t, t]} /></mesh>
-          <mesh position={[0, y1, -d / 2 - t / 3]} material={mat}><boxGeometry args={[w + t, t, t]} /></mesh>
-          <mesh position={[w / 2 + t / 3, y1, 0]} material={mat}><boxGeometry args={[t, t, d + t]} /></mesh>
-          <mesh position={[-w / 2 - t / 3, y1, 0]} material={mat}><boxGeometry args={[t, t, d + t]} /></mesh>
-        </>
-      )}
-    </group>
-  );
+  const boxes = useMemo<BoxSpec[]>(() => [
+    ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([sx, sz]) => ({ p: [sx * (w / 2 + t / 3), y0 + h / 2, sz * (d / 2 + t / 3)] as [number, number, number], s: [t, h, t] as [number, number, number] })),
+    ...(ring ? [
+      { p: [0, y1, d / 2 + t / 3] as [number, number, number], s: [w + t, t, t] as [number, number, number] },
+      { p: [0, y1, -d / 2 - t / 3] as [number, number, number], s: [w + t, t, t] as [number, number, number] },
+      { p: [w / 2 + t / 3, y1, 0] as [number, number, number], s: [t, t, d + t] as [number, number, number] },
+      { p: [-w / 2 - t / 3, y1, 0] as [number, number, number], s: [t, t, d + t] as [number, number, number] },
+    ] : []),
+  ], [w, d, y0, y1, h, ring]);
+  return <MergedBoxes boxes={boxes} material={mat} castShadow={false} />;
 }
 
 // A setback ledge: a slab slightly wider than the shaft below, with a parapet.
@@ -336,4 +330,27 @@ export function Halos({ points, color, size }: { points: [number, number, number
       <pointsMaterial map={glowTexture()} color={color} size={size} sizeAttenuation transparent depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
     </points>
   );
+}
+
+// ── merged static parts: many boxes, one draw call ───────────────────────────
+export type BoxSpec = { p: [number, number, number]; s: [number, number, number]; r?: [number, number, number]; order?: THREE.EulerOrder };
+
+export function MergedBoxes({ boxes, material, castShadow = true }: { boxes: BoxSpec[]; material: THREE.Material; castShadow?: boolean }) {
+  const geo = useMemo(() => {
+    const parts = boxes.map((b) => {
+      const g = new THREE.BoxGeometry(b.s[0], b.s[1], b.s[2]);
+      const m = new THREE.Matrix4().compose(
+        new THREE.Vector3(...b.p),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(...(b.r ?? [0, 0, 0]), b.order ?? "XYZ")),
+        new THREE.Vector3(1, 1, 1),
+      );
+      g.applyMatrix4(m);
+      return g;
+    });
+    const merged = parts.length ? mergeGeometries(parts, false) : new THREE.BufferGeometry();
+    parts.forEach((g) => g.dispose());
+    return merged ?? new THREE.BufferGeometry();
+  }, [boxes]);
+  useLayoutEffect(() => () => geo.dispose(), [geo]);
+  return <mesh geometry={geo} material={material} castShadow={castShadow} receiveShadow />;
 }

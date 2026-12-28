@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import * as THREE from "three";
-import { CITY_COLORS, EdgeLights, Halos, Ledge, Podium, RoofKit, Shaft, tintGlass } from "./city-kit";
+import { CITY_COLORS, EdgeLights, Halos, Ledge, MergedBoxes, Podium, RoofKit, Shaft, tintGlass, type BoxSpec } from "./city-kit";
 import {
   DIMENSION_ORDER, bandColor, beaconColor, buildingHeight, towerHeight,
   type DimensionKey, type RegimeLevel,
@@ -114,13 +114,10 @@ function Exoskeleton({ w, d, y0, h, color, edge }: { w: number; d: number; y0: n
     return out;
   }, [w, d, y0, h]);
   const mat = useMemo(() => new THREE.MeshStandardMaterial({ color, roughness: 0.4, metalness: 0.65 }), [color]);
+  const boxes = useMemo<BoxSpec[]>(() => parts.map((b) => ({ p: b.p, s: b.s, r: b.r, order: "YXZ" })), [parts]);
   return (
     <group>
-      {parts.map((b, i) => (
-        <mesh key={i} position={b.p} rotation={new THREE.Euler(b.r[0], b.r[1], b.r[2], "YXZ")} material={mat} castShadow>
-          <boxGeometry args={b.s} />
-        </mesh>
-      ))}
+      <MergedBoxes boxes={boxes} material={mat} />
       <EdgeLights w={w + 0.14} d={d + 0.14} y0={y0} y1={y0 + h} color={edge} intensity={2.4} />
     </group>
   );

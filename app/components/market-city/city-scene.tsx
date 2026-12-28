@@ -2,7 +2,7 @@
 
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber";
-import { Html, OrbitControls } from "@react-three/drei";
+import { Html, OrbitControls, PerformanceMonitor } from "@react-three/drei";
 import * as THREE from "three";
 import { Atmosphere, SKY, type Quality } from "./city-atmosphere";
 import { CityGround } from "./city-ground";
@@ -23,10 +23,37 @@ function Lens({ near, fov }: { near: number; fov: number }) {
   return null;
 }
 function setLens(cam: THREE.PerspectiveCamera, near: number, fov: number) { cam.near = near; cam.fov = fov; cam.updateProjectionMatrix(); }
+
+// Phones: render on demand and tick at 30 fps (smooth enough for trains and rain, half the battery).
+function FrameCap({ fps }: { fps: number }) {
+  const { invalidate } = useThree();
+  useEffect(() => {
+    const id = window.setInterval(() => invalidate(), 1000 / fps);
+    return () => window.clearInterval(id);
+  }, [fps, invalidate]);
+  return null;
+}
+
+// Shadows are baked: the shadow map re-renders only when the city changes (scores, layout,
+// weather, office), not every frame. Moving things (trains, cars, rain) don't cast shadows.
+function ShadowBaker({ version }: { version: string }) {
+  const { gl, invalidate } = useThree();
+  useEffect(() => { bakeShadows(gl); invalidate(); }, [gl, version, invalidate]);
+  return null;
+}
+function bakeShadows(gl: THREE.WebGLRenderer) { gl.shadowMap.autoUpdate = false; gl.shadowMap.needsUpdate = true; }
+
+// dev only: expose renderer stats for performance checks
+function DevStats() {
+  const { gl } = useThree();
+  useEffect(() => { if (process.env.NODE_ENV !== "production") (window as unknown as { __cityGl?: THREE.WebGLRenderer }).__cityGl = gl; }, [gl]);
+  return null;
+}
 import { Beam, Labels, RailNetwork, beamHeight, type CityLabel } from "./city-data-layer";
+import CityWeather, { WEATHER_DIM, WEATHER_FOG } from "./city-weather";
 import { cityLayout, type Lot } from "@/lib/regime/city-layout";
 import {
-  DIMENSION_LABELS, bandColor, beaconColor, dimensionMeaning,
+  DIMENSION_LABELS, bandColor, beaconColor, dimensionMeaning, weatherFor,
   type DimensionKey, type RegimeLevel,
 } from "@/lib/regime/city-mapping";
 
@@ -115,12 +142,19 @@ export default function CityScene({
   const dims = useMemo(() => Object.fromEntries(dimensions.map((d) => [d.key, d.score])) as Record<DimensionKey, number>, [dimensions]);
   const colors = useMemo(() => Object.fromEntries(dimensions.map((d) => [d.key, bandColor(d.score)])), [dimensions]);
   const changeBy = useMemo(() => Object.fromEntries(changes.map((c) => [c.key, c])) as Partial<Record<DimensionKey, CityChange>>, [changes]);
+  // resolution steps down automatically if the frame rate can't keep up (and back up when it can)
+  const [dprMax, setDprMax] = useState(quality === "low" ? 1.5 : 2);
+  const capped = quality === "low" && !reduced;
 
   return (
-    <Canvas frameloop={active ? (reduced ? "demand" : "always") : "never"} shadows={quality !== "low"} dpr={quality === "low" ? [1, 1.5] : [1, 2]}
+    <Canvas frameloop={active ? (reduced || capped ? "demand" : "always") : "never"} shadows={quality !== "low"} dpr={[1, dprMax]}
       camera={{ position: [0, 12, 30], fov: compact ? 42 : 30, near: 0.5, far: 400 }}
       gl={{ antialias: quality !== "low", powerPreference: quality === "low" ? "low-power" : "high-performance" }}
       onPointerMissed={() => onHover?.(null)}>
+      <PerformanceMonitor onDecline={() => setDprMax(1)} onIncline={() => setDprMax(quality === "low" ? 1.5 : 2)} flipflops={3} />
+      {active && capped && <FrameCap fps={30} />}
+      <DevStats />
+      {quality !== "low" && <ShadowBaker version={`${compact}|${dimensions.map((d) => d.score).join(",")}|${score}|${level}|${office?.key ?? ""}`} />}
       <SceneContents score={score} level={level} label={label} dims={dims} layout={layout} quality={quality} compact={compact} reduced={reduced}
         colors={colors} changeBy={changeBy} changeLabel={changeLabel} readings={readings} updatedLabel={updatedLabel}
         selected={selected} hovered={hovered} onSelect={onSelect} onHover={onHover} drift={drift} onInteract={onInteract} frameOnly={frameOnly}
@@ -203,16 +237,18 @@ function SceneContents({ score, level, label, dims, layout, quality, compact, re
     }),
   ];
   const activeId = selected ?? hovered ?? null;
+  const weather = weatherFor(level);
 
   return (
     <>
       <color attach="background" args={[SKY.upper]} />
       {/* haze grows with distance from wherever the camera ended up */}
-      <Atmosphere quality={quality} fogNear={camDist * 0.9} fogFar={camDist * 2.7} />
+      <Atmosphere quality={quality} dim={WEATHER_DIM[weather]} fogNear={camDist * 0.9 * WEATHER_FOG[weather]} fogFar={camDist * 2.7 * WEATHER_FOG[weather]} />
       {/* React's dev double-mount drops the FIRST drei <Html> root in a canvas; this one takes the hit. */}
       <Html position={[0, -50, 0]} style={{ display: "none" }}><span /></Html>
       <group visible={!inOffice}>
-      <CityGround layout={layout} density={quality === "low" ? 0.6 : 1} />
+      <CityGround layout={layout} density={quality === "low" ? 0.6 : 1} wet={weather === "rain" || weather === "storm"} />
+      <CityWeather weather={weather} still={reduced} low={quality === "low"} />
       {office?.key !== "tower" && (
         <group position={[tower.x, 0.07, tower.z]} onClick={pick("tower")} onPointerOver={over("tower")} onPointerOut={out}>
           <RegimeTower score={score} level={level} dims={dims} />
@@ -240,10 +276,10 @@ function SceneContents({ score, level, label, dims, layout, quality, compact, re
           <CityOffice data={office} cityView={cityView} onMonitor={(m) => onMonitor?.(m)} still={reduced} />
         </Suspense>
       )}
-      <Lens near={inOffice ? 0.05 : 0.5} fov={inOffice ? (tall ? 68 : 50) : fov} />
+      <Lens near={inOffice ? 0.05 : 0.5} fov={inOffice ? (tall ? 70 : 56) : fov} />
       <OrbitControls makeDefault enablePan={false} enableZoom={false} rotateSpeed={0.5} onStart={onInteract}
         minPolarAngle={inOffice ? 1.05 : 0.7} maxPolarAngle={inOffice ? 1.5 : 1.32}
-        minAzimuthAngle={inOffice ? -0.2 : -0.8} maxAzimuthAngle={inOffice ? 0.75 : 0.8} />
+        minAzimuthAngle={inOffice ? -0.1 : -0.8} maxAzimuthAngle={inOffice ? 0.95 : 0.8} />
       <CameraRig goal={goal} reduced={reduced} sway={drift && !selected && !office} snapKey={inOffice ? `office:${office!.key}` : "city"} />
       <ViewOffset panelOpen={false} />
     </>
