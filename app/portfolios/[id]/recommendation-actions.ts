@@ -17,6 +17,10 @@ import { getFredMacroSignals } from "@/lib/market-data/fred";
 import { computeRegime, regimePromptContext } from "@/lib/market-data/regime";
 import { getFinnhubMetrics } from "@/lib/market-data/finnhub";
 import { getFmpMarketBreadth } from "@/lib/market-data/fmp-breadth";
+import { getCompanyFundamentals } from "@/lib/fundamentals/sec";
+import { computeMetrics } from "@/lib/fundamentals/metrics";
+import { parseRuleSet } from "@/lib/fundamentals/rules";
+import { fundamentalsLine, rulesLine } from "@/lib/fundamentals/prompt-brief";
 
 
 type AiRecommendation = {
@@ -1069,7 +1073,7 @@ async function buildPortfolioAiContext(portfolioId: string, userId: string) {
   if (assignedStrategyId) {
     const { data: latestVersion } = await supabase
       .from("strategy_versions")
-      .select("id, version_number, prompt_text, max_position_pct, min_position_pct, turnover_preference, holding_period_bias, cash_min_pct, cash_max_pct")
+      .select("id, version_number, prompt_text, max_position_pct, min_position_pct, turnover_preference, holding_period_bias, cash_min_pct, cash_max_pct, scanner_bounds_json")
       .eq("strategy_id", assignedStrategyId)
       .order("version_number", { ascending: false })
       .limit(1)
@@ -1154,8 +1158,35 @@ async function buildPortfolioAiContext(portfolioId: string, userId: string) {
     // non-fatal — table may not exist yet or network failure
   }
 
+  // Verified financials from each holding's SEC filings (cached), checked against the strategy's
+  // fundamental rules if it has any (else the Lynch growth preset), so the model reasons from
+  // real numbers. Bounded and best-effort: a slow or missing filing never blocks the run.
+  const fundamentalsFromSec: Record<string, { financials: string; rules: string }> = {};
+  try {
+    const strategyRules = parseRuleSet((latestStrategyVersion as { scanner_bounds_json?: { fundamental_rules?: unknown } | null } | null)?.scanner_bounds_json?.fundamental_rules);
+    const rulesName = strategyRules ? `${(activeAssignment as { strategies?: { name?: string } | null } | null)?.strategies?.name ?? "Strategy"}'s fundamental` : "Lynch growth";
+    const stocks = valuation.valued_holdings
+      .filter((h) => !["crypto", "cash", "manual", "option"].includes(String(h.asset_type ?? "").toLowerCase()))
+      .slice(0, 25);
+    const deadline = Date.now() + 12_000;
+    for (let i = 0; i < stocks.length && Date.now() < deadline; i += 4) {
+      await Promise.all(stocks.slice(i, i + 4).map(async (h) => {
+        const f = await getCompanyFundamentals(h.ticker).catch(() => null);
+        if (!f || (f.annual.length === 0 && f.quarterly.length === 0)) return;
+        const m = computeMetrics(f, h.current_price);
+        fundamentalsFromSec[h.ticker] = {
+          financials: `${fundamentalsLine(m)}${m.ttm.asOf ? ` (latest period ${m.ttm.asOf})` : ""}`,
+          rules: rulesLine(m, strategyRules ?? undefined, rulesName),
+        };
+      }));
+    }
+  } catch {
+    // non-fatal
+  }
+
   return {
     generated_at: new Date().toISOString(),
+    fundamentals_from_sec_filings: fundamentalsFromSec,
     portfolio: {
       id: portfolio.id,
       name: portfolio.name,
@@ -1254,6 +1285,7 @@ async function callGrokForRecommendations(context: unknown, contextNote?: string
     // ── Nine-layer evaluation
     "EVALUATION PROCESS — apply nine independent layers before any recommendation:",
     "(1) SECURITY ANALYSIS: Is this security fundamentally attractive? Earnings quality, growth, valuation, momentum, analyst revisions, catalysts, balance sheet. Evaluate independent of macro.",
+    "(1b) VERIFIED FUNDAMENTALS: fundamentals_from_sec_filings holds each held stock's real TTM revenue, earnings, P/E, PEG, growth rates, margins, free cash flow and debt/equity from its SEC filings, plus how it does on the strategy's fundamental rules. Use these numbers for every claim about growth, valuation, margins, cash flow or debt, and never contradict them. If a holding fails the strategy's fundamental rules, say which and weigh it in the action and sizing; when proposing new names, prefer ones you expect to meet those rules and say which rule each might miss.",
     "(2) STRATEGY FIT: Does it align with the user's selected strategy style, risk tolerance, and portfolio construction rules?",
     "(3) MACRO OVERLAY: How do current conditions affect HOW AGGRESSIVELY to express this conviction? The macro_overlay is a sizing and aggressiveness modifier — it does NOT veto attractive securities and does NOT justify HOLD for fundamentally sound positions. In constructive environments, macro supports deployment. In mixed environments, macro reduces sizing and increases selectivity — it does not eliminate participation. Only in genuinely hostile macro conditions (severe credit stress, systemic risk, deteriorating liquidity) should macro suppress participation broadly.",
     "(4) PORTFOLIO CONSTRUCTION INTELLIGENCE: Evaluate holdings as a portfolio system. The portfolio_construction context tells you concentration tolerance, whether high concentration is intentional, and which positions exceed their limit. NEVER penalize intentional concentration in a concentrated strategy. Only flag overweight positions in overweight_flags (>5% over limit). Distinguish structural positions (core long-term) from tactical positions (short-term catalyst) — never apply trim logic uniformly. Never exit a strategically-defined core position due to macro alone.",

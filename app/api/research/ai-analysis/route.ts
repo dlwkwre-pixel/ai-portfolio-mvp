@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getCompanyFundamentals } from "@/lib/fundamentals/sec";
+import { computeMetrics } from "@/lib/fundamentals/metrics";
+import { fundamentalsBrief } from "@/lib/fundamentals/prompt-brief";
 import { createClient } from "@/lib/supabase/server";
 import { checkRateLimit, getIp } from "@/lib/rate-limit";
 import { getFinnhubInsiderTransactions } from "@/lib/market-data/finnhub";
@@ -39,6 +42,7 @@ function buildPrompt(
   insiderSummary?: string,
   newsContext?: string,
   forecast?: ModelForecast | null,
+  financials?: string,
 ): string {
   const insiderLine = insiderSummary
     ? `\nInsider activity (last 90 days, open-market only): ${insiderSummary}`
@@ -50,7 +54,7 @@ function buildPrompt(
     ? `\n\nShort-term model forecast (Kronos, a time-series model trained only on price/volume patterns, so it knows nothing about fundamentals or news): over the next ${forecast.days} trading days its typical path ends near $${forecast.endClose.toFixed(2)} (${forecast.pct >= 0 ? "+" : ""}${forecast.pct.toFixed(1)}% from now)${forecast.low !== null && forecast.high !== null ? `, with separate runs ending between $${forecast.low.toFixed(2)} and $${forecast.high.toFixed(2)}` : ""}. Treat this as a weak technical input. Mention it in key_catalysts or key_risks only if it clearly agrees or conflicts with the news and fundamentals, and never let it drive the 12-month verdict or price target.`
     : "";
   return `Analyze ${ticker} (${company}).
-Current price: $${price.toFixed(2)} (${changePct >= 0 ? "+" : ""}${changePct.toFixed(2)}% today)${insiderLine}${newsBlock}${forecastBlock}
+Current price: $${price.toFixed(2)} (${changePct >= 0 ? "+" : ""}${changePct.toFixed(2)}% today)${insiderLine}${financials ? `\n\n${financials}` : ""}${newsBlock}${forecastBlock}
 
 Return this exact JSON shape:
 {
@@ -109,14 +113,20 @@ export async function POST(req: NextRequest) {
 
     // Insider activity, recent news and any cached Kronos forecast are independent — fetch
     // them together.
-    const [insider, news, kronosRow] = await Promise.all([
+    const [insider, news, kronosRow, secFacts] = await Promise.all([
       getFinnhubInsiderTransactions(t).catch(() => null),
       // Recent headlines + full text of a few articles and the latest press release, so the
       // free model works from this week's facts instead of training data alone.
       gatherNewsResearch(t).catch(() => null),
       supabase.from("kronos_forecasts").select("forecast, generated_at").eq("ticker", t).maybeSingle()
         .then((r) => r.data as { forecast: KronosForecastPoint[]; generated_at: string } | null, () => null),
+      // the company's real numbers from its SEC filings (cached), so valuation and growth
+      // claims rest on facts, plus how it does on the Lynch growth rules
+      getCompanyFundamentals(t).catch(() => null),
     ]);
+    const financials = secFacts && (secFacts.annual.length > 0 || secFacts.quarterly.length > 0)
+      ? (() => { const m = computeMetrics(secFacts, price ?? null); return fundamentalsBrief(m, m.ttm.asOf); })()
+      : undefined;
 
     let insiderSummary: string | undefined;
     try {
@@ -140,7 +150,7 @@ export async function POST(req: NextRequest) {
       : null;
 
     // Research uses Groq only (Gemini free keys are maxed). No Grok tokens.
-    const prompt = `${SYSTEM_PROMPT}\n\n${buildPrompt(t, company_name ?? t, price ?? 0, change_pct ?? 0, insiderSummary, newsContext, modelForecast)}`;
+    const prompt = `${SYSTEM_PROMPT}\n\n${buildPrompt(t, company_name ?? t, price ?? 0, change_pct ?? 0, insiderSummary, newsContext, modelForecast, financials)}`;
     const raw = await callGemini(prompt, { temperature: 0.2, maxOutputTokens: 1100, groqOnly: true });
     if (!raw) {
       return NextResponse.json({ error: "AI not configured." }, { status: 503 });
