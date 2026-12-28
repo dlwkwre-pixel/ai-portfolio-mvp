@@ -25,7 +25,7 @@ function canvasTexture(w: number, h: number, paint: (c: CanvasRenderingContext2D
 }
 
 // Rows of planks in slightly different browns, with grain streaks and staggered seams.
-function useFloorTexture(repeat: [number, number]) {
+export function useFloorTexture(repeat: [number, number]) {
   const [tex] = useState(() => canvasTexture(512, 512, (c) => {
     const rows = 8, rowH = 512 / rows;
     for (let r = 0; r < rows; r++) {
@@ -454,7 +454,7 @@ function OpenLedger({ position, debts, isPrivate }: { position: [number, number,
 }
 
 // A cup of coffee on the desk, still steaming.
-function CoffeeCup({ position }: { position: [number, number, number] }) {
+export function CoffeeCup({ position }: { position: [number, number, number] }) {
   const points = useRef<THREE.Points>(null);
   const [still] = useState(prefersReducedMotion);
   const N = 18;
@@ -487,7 +487,7 @@ function CoffeeCup({ position }: { position: [number, number, number] }) {
 }
 
 // Green-glass banker's lamp, glowing on the side table.
-function BankersLamp({ position }: { position: [number, number, number] }) {
+export function BankersLamp({ position }: { position: [number, number, number] }) {
   return (
     <group position={position}>
       <mesh position={[0, 0.02, 0]}><cylinderGeometry args={[0.1, 0.12, 0.04, 20]} /><meshStandardMaterial color={WOOD.brass} metalness={0.8} roughness={0.25} /></mesh>
@@ -719,7 +719,7 @@ function GrandfatherClock({ position, rotationY = 0 }: { position: [number, numb
   );
 }
 
-function Globe({ position }: { position: [number, number, number] }) {
+export function Globe({ position }: { position: [number, number, number] }) {
   const ball = useRef<THREE.Mesh>(null);
   const [still] = useState(prefersReducedMotion);
   const [map] = useState(() => canvasTexture(256, 128, (c) => {
@@ -775,7 +775,7 @@ function Desk({ position, rotationY = 0, ledger = [], isPrivate = false }: { pos
   );
 }
 
-function Plant({ position }: { position: [number, number, number] }) {
+export function Plant({ position }: { position: [number, number, number] }) {
   return (
     <group position={position}>
       <mesh position={[0, 0.3, 0]} castShadow><cylinderGeometry args={[0.28, 0.22, 0.6, 20]} /><meshStandardMaterial color="#6b3e26" roughness={0.8} /></mesh>

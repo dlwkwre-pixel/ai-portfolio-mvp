@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Canvas, type ThreeEvent } from "@react-three/fiber";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import { Atmosphere, SKY, type Quality } from "./city-atmosphere";
@@ -9,7 +9,20 @@ import { CityGround } from "./city-ground";
 import { BlobShadow } from "./city-kit";
 import { RegimeTower, StabilityTower, regimeTowerTop, stabilityTop } from "./city-landmarks";
 import { GEO_EXTRA, GROWTH_EXTRA, GeoTower, GrowthTower, InflationTower, LiquidityTower, MacroHall, landmarkHeight } from "./city-buildings";
-import { CameraRig, ViewOffset, focusShot, useOverviewShot } from "./city-camera";
+import { CameraRig, CityCapture, ViewOffset, focusShot, useOverviewShot, type Shot } from "./city-camera";
+import { OFFICE_ORIGIN, OFFICE_VIEW, OFFICE_VIEW_TALL } from "./office-constants";
+import type { MonitorId, OfficeData } from "./office-data";
+
+// offices load on demand, one at a time
+const CityOffice = lazy(() => import("./city-office"));
+
+// lens: city scale outside; human scale (close near plane, wider view) inside an office
+function Lens({ near, fov }: { near: number; fov: number }) {
+  const { camera } = useThree();
+  useEffect(() => { setLens(camera as THREE.PerspectiveCamera, near, fov); }, [camera, near, fov]);
+  return null;
+}
+function setLens(cam: THREE.PerspectiveCamera, near: number, fov: number) { cam.near = near; cam.fov = fov; cam.updateProjectionMatrix(); }
 import { Beam, Labels, RailNetwork, beamHeight, type CityLabel } from "./city-data-layer";
 import { cityLayout, type Lot } from "@/lib/regime/city-layout";
 import {
@@ -66,7 +79,7 @@ function HoverRing({ lot, color }: { lot: Lot; color: string }) {
 export default function CityScene({
   score, level, label, dimensions, changes = [], changeLabel = null, readings = {}, updatedLabel = null,
   selected = null, hovered = null, onSelect, onHover, active = true, drift = false, onInteract, reduced = false,
-  quality: forced, compact: forcedCompact, frameOnly,
+  quality: forced, compact: forcedCompact, frameOnly, office = null, onMonitor,
 }: {
   score: number;
   level: RegimeLevel;
@@ -87,6 +100,8 @@ export default function CityScene({
   quality?: Quality;
   compact?: boolean;
   frameOnly?: string[];
+  office?: OfficeData | null;                      // inside this landmark's office
+  onMonitor?: (m: MonitorId) => void;
 }) {
   const [auto] = useState<{ quality: Quality; compact: boolean }>(() => {
     if (typeof window === "undefined") return { quality: "high", compact: false };
@@ -108,18 +123,20 @@ export default function CityScene({
       onPointerMissed={() => onHover?.(null)}>
       <SceneContents score={score} level={level} label={label} dims={dims} layout={layout} quality={quality} compact={compact} reduced={reduced}
         colors={colors} changeBy={changeBy} changeLabel={changeLabel} readings={readings} updatedLabel={updatedLabel}
-        selected={selected} hovered={hovered} onSelect={onSelect} onHover={onHover} drift={drift} onInteract={onInteract} frameOnly={frameOnly} />
+        selected={selected} hovered={hovered} onSelect={onSelect} onHover={onHover} drift={drift} onInteract={onInteract} frameOnly={frameOnly}
+        office={office} onMonitor={onMonitor} />
     </Canvas>
   );
 }
 
-function SceneContents({ score, level, label, dims, layout, quality, compact, reduced, colors, changeBy, changeLabel, readings, updatedLabel, selected, hovered, onSelect, onHover, drift, onInteract, frameOnly }: {
+function SceneContents({ score, level, label, dims, layout, quality, compact, reduced, colors, changeBy, changeLabel, readings, updatedLabel, selected, hovered, onSelect, onHover, drift, onInteract, frameOnly, office, onMonitor }: {
   score: number; level: RegimeLevel; label: string; dims: Record<DimensionKey, number>; layout: ReturnType<typeof cityLayout>;
   quality: Quality; compact: boolean; reduced: boolean;
   colors: Record<string, string>; changeBy: Partial<Record<DimensionKey, CityChange>>; changeLabel: string | null;
   readings: Partial<Record<DimensionKey, string | null>>; updatedLabel: string | null;
   selected: CitySelection | null; hovered: CitySelection | null; onSelect?: (s: CitySelection) => void; onHover?: (s: CitySelection | null) => void;
   drift: boolean; onInteract?: () => void; frameOnly?: string[];
+  office: OfficeData | null; onMonitor?: (m: MonitorId) => void;
 }) {
   const lots = useMemo(() => Object.values(layout.lots), [layout]);
   const dimLots = useMemo(() => lots.filter((l) => l.key !== "tower"), [lots]);
@@ -141,7 +158,27 @@ function SceneContents({ score, level, label, dims, layout, quality, compact, re
   }, [lots, score, dims, frameOnly]);
   const overview = useOverviewShot(framePoints, elevation, fov);
   const selLot = selected ? layout.lots[selected] : null;
-  const goal = selLot ? focusShot(selLot.x, selLot.z, lotTop(selLot, score, dims), Math.max(elevation, 0.3)) : overview;
+  // office: capture the city from inside the landmark (looking at the tower — or, from the tower,
+  // out over the back of the city), then show the room
+  const [view, setView] = useState<{ key: string; rt: THREE.WebGLRenderTarget } | null>(null);
+  useEffect(() => () => view?.rt.dispose(), [view]);   // free the previous capture
+  const officeLot = office ? layout.lots[office.key] : null;
+  const cityView = view && office && view.key === office.key ? view.rt.texture : null;
+  const inOffice = !!office && !!cityView;
+  const capture = officeLot ? (() => {
+    const eye = office!.key === "tower" ? regimeTowerTop(score) - 2.2 : roofTop(officeLot, score, dims) * 0.7;
+    const from: [number, number, number] = [officeLot.x, eye, officeLot.z];
+    const toward: [number, number, number] = office!.key === "tower" ? [officeLot.x - 3, eye * 0.55, officeLot.z - 20] : [tower.x, regimeTowerTop(score) * 0.55, tower.z];
+    return { from, toward };
+  })() : null;
+  const { size } = useThree();
+  const tall = size.width / size.height < 1;
+  const ov = tall ? OFFICE_VIEW_TALL : OFFICE_VIEW;
+  const officeShot: Shot = {
+    target: [OFFICE_ORIGIN[0] + ov.target[0], OFFICE_ORIGIN[1] + ov.target[1], OFFICE_ORIGIN[2] + ov.target[2]],
+    position: [OFFICE_ORIGIN[0] + ov.position[0], OFFICE_ORIGIN[1] + ov.position[1], OFFICE_ORIGIN[2] + ov.position[2]],
+  };
+  const goal = inOffice ? officeShot : selLot ? focusShot(selLot.x, selLot.z, lotTop(selLot, score, dims), Math.max(elevation, 0.3)) : overview;
   const camDist = overview ? Math.hypot(overview.position[0] - overview.target[0], overview.position[1] - overview.target[1], overview.position[2] - overview.target[2]) : 40;
 
   const pick = (s: CitySelection) => (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); onSelect?.(s); };
@@ -174,12 +211,15 @@ function SceneContents({ score, level, label, dims, layout, quality, compact, re
       <Atmosphere quality={quality} fogNear={camDist * 0.9} fogFar={camDist * 2.7} />
       {/* React's dev double-mount drops the FIRST drei <Html> root in a canvas; this one takes the hit. */}
       <Html position={[0, -50, 0]} style={{ display: "none" }}><span /></Html>
+      <group visible={!inOffice}>
       <CityGround layout={layout} density={quality === "low" ? 0.6 : 1} />
-      <group position={[tower.x, 0.07, tower.z]} onClick={pick("tower")} onPointerOver={over("tower")} onPointerOut={out}>
-        <RegimeTower score={score} level={level} dims={dims} />
-        <BlobShadow w={2.3} d={2.3} y={0.002} />
-      </group>
-      {dimLots.map((l) => (
+      {office?.key !== "tower" && (
+        <group position={[tower.x, 0.07, tower.z]} onClick={pick("tower")} onPointerOver={over("tower")} onPointerOut={out}>
+          <RegimeTower score={score} level={level} dims={dims} />
+          <BlobShadow w={2.3} d={2.3} y={0.002} />
+        </group>
+      )}
+      {dimLots.filter((l) => l.key !== office?.key).map((l) => (
         <group key={l.key} onClick={pick(l.key as DimensionKey)} onPointerOver={over(l.key as DimensionKey)} onPointerOut={out}>
           <Landmark lot={l} score={dims[l.key as DimensionKey] ?? 50} still={reduced} />
         </group>
@@ -190,11 +230,22 @@ function SceneContents({ score, level, label, dims, layout, quality, compact, re
         const ch = changeBy[l.key as DimensionKey];
         return ch ? <Beam key={l.key} x={l.x} z={l.z} base={roofTop(l, score, dims) + 0.1} delta={ch.delta} /> : null;
       })}
-      <Labels labels={labels} active={activeId} compact={compact} onSelect={(id) => onSelect?.(id as CitySelection)} onHover={(id) => onHover?.(id as CitySelection | null)} />
-      <OrbitControls makeDefault enablePan={false} enableZoom={false} minPolarAngle={0.7} maxPolarAngle={1.32}
-        minAzimuthAngle={-0.8} maxAzimuthAngle={0.8} rotateSpeed={0.5} onStart={onInteract} />
-      <CameraRig goal={goal} reduced={reduced} sway={drift && !selected} />
-      <ViewOffset panelOpen={!!selected} />
+      {!office && <Labels labels={labels} active={activeId} compact={compact} onSelect={(id) => onSelect?.(id as CitySelection)} onHover={(id) => onHover?.(id as CitySelection | null)} />}
+      </group>
+      {office && capture && !cityView && (
+        <CityCapture key={office.key} from={capture.from} toward={capture.toward} onDone={(rt) => setView({ key: office.key, rt })} />
+      )}
+      {office && (
+        <Suspense fallback={null}>
+          <CityOffice data={office} cityView={cityView} onMonitor={(m) => onMonitor?.(m)} still={reduced} />
+        </Suspense>
+      )}
+      <Lens near={inOffice ? 0.05 : 0.5} fov={inOffice ? (tall ? 68 : 50) : fov} />
+      <OrbitControls makeDefault enablePan={false} enableZoom={false} rotateSpeed={0.5} onStart={onInteract}
+        minPolarAngle={inOffice ? 1.05 : 0.7} maxPolarAngle={inOffice ? 1.5 : 1.32}
+        minAzimuthAngle={inOffice ? -0.2 : -0.8} maxAzimuthAngle={inOffice ? 0.75 : 0.8} />
+      <CameraRig goal={goal} reduced={reduced} sway={drift && !selected && !office} snapKey={inOffice ? `office:${office!.key}` : "city"} />
+      <ViewOffset panelOpen={false} />
     </>
   );
 }

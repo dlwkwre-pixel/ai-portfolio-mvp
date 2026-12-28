@@ -51,7 +51,7 @@ export function useOverviewShot(points: THREE.Vector3[], elevation: number, fov:
 
 // Glides camera + orbit target to `goal`; snaps on the first shot or with reduced motion. Lets go
 // the moment the person drags. With `sway`, drifts slowly side to side around the goal.
-export function CameraRig({ goal, reduced, sway }: { goal: Shot | null; reduced: boolean; sway: boolean }) {
+export function CameraRig({ goal, reduced, sway, snapKey = "" }: { goal: Shot | null; reduced: boolean; sway: boolean; snapKey?: string }) {
   const { camera, controls, invalidate } = useThree() as unknown as { camera: THREE.PerspectiveCamera; controls: Controls; invalidate: () => void };
   const moving = useRef(true);
   const first = useRef(true);
@@ -60,6 +60,8 @@ export function CameraRig({ goal, reduced, sway }: { goal: Shot | null; reduced:
   const [pos] = useState(() => new THREE.Vector3());
   const goalKey = goal ? [...goal.target, ...goal.position].map((n) => n.toFixed(2)).join(",") : "";
   useEffect(() => { moving.current = true; userTurned.current = false; invalidate(); }, [goalKey, invalidate]);
+  // jump (no glide) when switching between the city and an office: the fade covers the cut
+  useEffect(() => { first.current = true; moving.current = true; invalidate(); }, [snapKey, invalidate]);
   useEffect(() => {
     if (!controls?.addEventListener) return;
     const stop = () => { moving.current = false; userTurned.current = true; };
@@ -114,4 +116,31 @@ export function focusShot(x: number, z: number, top: number, elevation: number):
   const dir = new THREE.Vector3(Math.sin(az) * Math.cos(elevation), Math.sin(elevation), Math.cos(az) * Math.cos(elevation));
   const p = target.clone().addScaledVector(dir, dist);
   return { target: [target.x, target.y, target.z], position: [p.x, p.y, p.z] };
+}
+
+// Renders the city once from inside a landmark (looking at the Regime Tower) into a texture for
+// the office window.
+// The caller owns the render target afterwards (it backs the window texture) and disposes it.
+export function CityCapture({ from, toward, onDone }: { from: [number, number, number]; toward: [number, number, number]; onDone: (rt: THREE.WebGLRenderTarget) => void }) {
+  const { gl, scene } = useThree();
+  const done = useRef(false);
+  const target = useMemo(() => {
+    const rt = new THREE.WebGLRenderTarget(1536, 768, { samples: 4 });
+    rt.texture.colorSpace = THREE.LinearSRGBColorSpace;
+    return rt;
+  }, []);
+  useFrame(() => {
+    if (done.current) return;
+    const cam = new THREE.PerspectiveCamera(62, 2, 0.5, 400);
+    cam.position.set(...from);
+    cam.lookAt(...toward);
+    cam.updateMatrixWorld(true);
+    const prev = gl.getRenderTarget();
+    gl.setRenderTarget(target);
+    gl.render(scene, cam);
+    gl.setRenderTarget(prev);
+    done.current = true;
+    onDone(target);
+  });
+  return null;
 }

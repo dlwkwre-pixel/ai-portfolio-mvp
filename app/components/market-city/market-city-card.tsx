@@ -1,6 +1,6 @@
 "use client";
 
-import { Component, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Component, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import type { RegimeSnapshot } from "@/lib/market-data/regime";
 import MarketRegimeCard from "@/app/components/market-regime-card";
@@ -9,6 +9,8 @@ import CityTimeline, { type TimelinePoint } from "./city-timeline";
 import type { CitySelection } from "./city-scene";
 import { dimensionChanges, largestMove, periodLabel, previousDay } from "@/lib/regime/city-changes";
 import { insightsFor, readingLine } from "@/lib/regime/city-insights";
+import CityOfficePanel from "./city-office-panel";
+import { buildOfficeData, type MonitorId } from "./office-data";
 import {
   DIMENSION_LABELS, DIMENSION_ORDER, bandFor, dimensionMeaning, isLimited, levelForScore,
   type DimensionKey, type RegimeLevel,
@@ -106,6 +108,14 @@ export default function MarketRegimePanel() {
   const [reduced] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
   const [onScreen, setOnScreen] = useState(true);
   const [overlay, setOverlay] = useState<"changes" | "legend" | null>(null);
+  // offices: clicking a building glides to it, fades, and opens its office
+  const [office, setOffice] = useState<CitySelection | null>(null);
+  const [monitor, setMonitor] = useState<MonitorId | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [fade, setFade] = useState(false);
+  const timers = useRef<number[]>([]);
+  useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), []);
+  const later = (ms: number, fn: () => void) => { timers.current.push(window.setTimeout(fn, ms)); };
   const timelineRef = useRef<HTMLDivElement>(null);
   const [tabVisible, setTabVisible] = useState(true);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -122,11 +132,21 @@ export default function MarketRegimePanel() {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
   useEffect(() => {
-    if (!selected && !overlay) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setSelected(null); setOverlay(null); } };
+    if (!selected && !overlay && !office) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // one layer at a time: monitor / details, then the office, then the city's own overlays
+      if (monitor) setMonitor(null);
+      else if (detailsOpen) setDetailsOpen(false);
+      else if (office) {
+        setFade(true); setDetailsOpen(false);
+        timers.current.push(window.setTimeout(() => setOffice(null), 240), window.setTimeout(() => setFade(false), 520), window.setTimeout(() => setSelected(null), 760));
+      }
+      else { setSelected(null); setOverlay(null); }
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, overlay]);
+  }, [selected, overlay, office, monitor, detailsOpen]);
 
   useEffect(() => {
     let live = true;
@@ -137,18 +157,53 @@ export default function MarketRegimePanel() {
   }, []);
 
   // Days for the timeline: stored history, with today = the live reading.
-  const points: TimelinePoint[] = (() => {
+  const points: TimelinePoint[] = useMemo(() => {
     if (!regime) return history;
     const today = { date: regime.calculatedAt.slice(0, 10), level: regime.level, score: regime.score, label: regime.label, dimensions: regime.dimensions as unknown as Record<string, number> };
     const past = history.filter((h) => h.date < today.date);
     return [...past.slice(-29), today];
-  })();
+  }, [regime, history]);
   const lastIdx = points.length - 1;
   const idx = dayIdx == null || dayIdx > lastIdx ? lastIdx : dayIdx;
   const point = points[idx] ?? null;
   const viewingPast = !!point && idx < lastIdx;
   const target = [point?.score ?? 0, ...DIMENSION_ORDER.map((k) => point?.dimensions?.[k] ?? (regime?.dimensions as Record<string, number> | undefined)?.[k] ?? 50)];
   const eased = useEased(target, reduced);
+
+  // what the open office shows (today's data), rebuilt only when its inputs change
+  const officeData = useMemo(() => {
+    if (!office || !regime) return null;
+    const todayPt = points[points.length - 1];
+    const prevPt = todayPt ? previousDay(points, todayPt.date) : null;
+    const per = prevPt && todayPt ? periodLabel(prevPt.date, todayPt.date) : null;
+    const ch = office === "tower"
+      ? (prevPt && todayPt ? { key: "macro" as DimensionKey, from: prevPt.score, to: todayPt.score, delta: todayPt.score - prevPt.score, comparable: true } : null)
+      : dimensionChanges(prevPt, todayPt).find((c) => c.key === office) ?? null;
+    const updated = `Updated ${new Date(regime.calculatedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+    return buildOfficeData({ key: office, regime, history: points, change: ch, period: per, updated });
+  }, [office, regime, points]);
+
+  const officeOrder: CitySelection[] = ["tower", ...DIMENSION_ORDER];
+  const enterOffice = (k: CitySelection) => {
+    setSelected(k); setTouched(true); setPlaying(false); setOverlay(null); setMonitor(null); setDetailsOpen(false);
+    const glide = reduced ? 0 : 900;
+    later(glide, () => setFade(true));
+    later(glide + 240, () => setOffice(k));
+    later(glide + 720, () => setFade(false));
+  };
+  const exitOffice = () => {
+    setFade(true); setMonitor(null); setDetailsOpen(false);
+    later(240, () => setOffice(null));
+    later(520, () => setFade(false));
+    later(reduced ? 520 : 760, () => setSelected(null));
+  };
+  const stepOffice = (dir: 1 | -1) => {
+    if (!office) return;
+    const i = officeOrder.indexOf(office), next = officeOrder[(i + dir + officeOrder.length) % officeOrder.length];
+    setFade(true); setMonitor(null); setDetailsOpen(false);
+    later(240, () => { setOffice(next); setSelected(next); });
+    later(720, () => setFade(false));
+  };
 
   const simple = (
     <div>
@@ -241,11 +296,29 @@ export default function MarketRegimePanel() {
           <MarketCityScene score={sceneScore} level={viewingPast ? levelForScore(point!.score) : regime.level} label={viewingPast ? point!.label : regime.label} dimensions={sceneDims}
             changes={moves.map((c) => ({ key: c.key, delta: c.delta, from: c.from, to: c.to }))} changeLabel={period} readings={readingLines}
             updatedLabel={viewingPast ? new Date(`${point!.date}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : `Updated ${updatedTime}`}
-            selected={selected} hovered={hovered} onSelect={(sel) => { setSelected(sel); setTouched(true); setPlaying(false); setOverlay(null); }} onHover={setHovered}
+            selected={selected} hovered={hovered} onSelect={enterOffice} onHover={setHovered} office={officeData} onMonitor={setMonitor}
             active={onScreen && tabVisible} drift={!touched && !reduced} onInteract={() => setTouched(true)} reduced={reduced} />
         </SceneBoundary>
+        {/* office toolbar: back, previous / next building, the full details */}
+        {office && officeData && (
+          <div className="city-office-bar" role="toolbar" aria-label={`${officeData.title} office`}>
+            <button type="button" onClick={exitOffice} className="city-ob-btn" aria-label="Back to the city">←<span className="city-ob-wide"> City</span></button>
+            <span className="city-ob-title">{officeData.title}<span style={{ fontFamily: "var(--font-mono)", marginLeft: "6px" }}>{officeData.score}</span></span>
+            <span style={{ flex: 1 }} />
+            <button type="button" onClick={() => stepOffice(-1)} className="city-ob-btn" aria-label="Previous building">‹</button>
+            <button type="button" onClick={() => stepOffice(1)} className="city-ob-btn" aria-label="Next building">›</button>
+            <button type="button" onClick={() => { setMonitor(null); setDetailsOpen(!detailsOpen); }} aria-pressed={detailsOpen} className="city-ob-btn">Details</button>
+          </div>
+        )}
+        {office && officeData && !monitor && !detailsOpen && (
+          <div aria-hidden className="city-office-hint">Click a monitor to read it · drag to look around</div>
+        )}
+        {office && officeData && monitor && (
+          <CityOfficePanel data={officeData} monitor={monitor} onClose={() => setMonitor(null)} onPick={setMonitor} />
+        )}
+        <div aria-hidden style={{ position: "absolute", inset: 0, background: "var(--dark-panel)", opacity: fade ? 1 : 0, transition: `opacity ${reduced ? 0 : 220}ms ease`, pointerEvents: "none", zIndex: 70 }} />
         {/* dock */}
-        {!selected && (
+        {!selected && !office && (
           <div className="city-dock" role="toolbar" aria-label="City controls">
             <button type="button" onClick={() => { setSelected(null); setOverlay(null); }}><span className="l">Overview</span><span className="s">Overview</span></button>
             <button type="button" aria-pressed={overlay === "changes"} onClick={() => setOverlay(overlay === "changes" ? null : "changes")}><span className="l">What changed</span><span className="s">Changes</span></button>
@@ -292,10 +365,10 @@ export default function MarketRegimePanel() {
             <p className="muted">{`Updated ${updatedTime}. The data refreshes every 4 hours.`}</p>
           </div>
         )}
-        {selected && (
-          <CityDetailPanel selection={selected} regime={regime} viewingDate={viewingPast ? point!.date : null}
+        {office && detailsOpen && (
+          <CityDetailPanel selection={office} regime={regime} viewingDate={null}
             limited={Object.fromEntries(dims.map((d) => [d.key, d.limited]))}
-            onClose={() => setSelected(null)} onReset={() => setSelected(null)} />
+            onClose={() => setDetailsOpen(false)} onReset={exitOffice} />
         )}
       </div>
 
@@ -307,14 +380,14 @@ export default function MarketRegimePanel() {
         {/* the buildings as real buttons: keyboard + screen readers reach every one, and the
             numbers never depend on the picture */}
         <div role="group" aria-label="Regime parts" style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "8px" }}>
-          <button type="button" aria-pressed={selected === "tower"} aria-label={`Overall: ${point?.label ?? regime.label}, ${point?.score ?? regime.score} out of 100`}
-            onClick={() => setSelected(selected === "tower" ? null : "tower")} className="city-part">
+          <button type="button" aria-pressed={office === "tower"} aria-label={`Overall: ${point?.label ?? regime.label}, ${point?.score ?? regime.score} out of 100. Opens the Regime Tower's top floor`}
+            onClick={() => (office === "tower" ? exitOffice() : enterOffice("tower"))} className="city-part">
             Overall <span style={{ fontFamily: "var(--font-mono)", fontWeight: 700, color: viewingPast ? LEVEL_TONE[dayLevel] : tone }}>{point?.score ?? regime.score}</span>
           </button>
           {dims.map((d) => (
-            <button key={d.key} type="button" aria-pressed={selected === d.key}
-              aria-label={`${DIMENSION_LABELS[d.key]}: ${d.score} out of 100. ${dimensionMeaning(d.key, d.score)}${d.limited ? ". Limited data" : ""}`}
-              onClick={() => setSelected(selected === d.key ? null : d.key)} onMouseEnter={() => setHovered(d.key)} onMouseLeave={() => setHovered(null)}
+            <button key={d.key} type="button" aria-pressed={office === d.key}
+              aria-label={`${DIMENSION_LABELS[d.key]}: ${d.score} out of 100. ${dimensionMeaning(d.key, d.score)}${d.limited ? ". Limited data" : ""}. Opens its office`}
+              onClick={() => (office === d.key ? exitOffice() : enterOffice(d.key))} onMouseEnter={() => setHovered(d.key)} onMouseLeave={() => setHovered(null)}
               onFocus={() => setHovered(d.key)} onBlur={() => setHovered(null)} className="city-part">
               {DIMENSION_LABELS[d.key]}{" "}
               <span style={{ fontFamily: "var(--font-mono)", fontWeight: 700, color: BAND_TONE[bandFor(d.score)] }}>{d.score}</span>
@@ -342,6 +415,14 @@ export default function MarketRegimePanel() {
             .city-overlay-h { display: flex; justify-content: space-between; align-items: center; color: var(--text-primary); font-size: var(--text-sm); }
             .city-row { display: grid; grid-template-columns: 1fr auto 96px; gap: 8px; padding: 2px 0; }
             .city-row > span:last-child { text-align: right; }
+            .city-office-bar { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; align-items: center; gap: 6px; z-index: 62; padding: 4px; border-radius: var(--radius-full); background: rgba(9,20,26,0.78); border: 1px solid rgba(255,255,255,0.12); backdrop-filter: blur(6px); }
+            .city-ob-btn { min-height: 40px; min-width: 40px; padding: 0 12px; border: none; border-radius: var(--radius-full); background: rgba(255,255,255,0.08); color: #e6f0ee; font-family: var(--font-body); font-size: var(--text-xs); font-weight: 600; cursor: pointer; }
+            .city-ob-btn:hover, .city-ob-btn[aria-pressed="true"] { background: rgba(255,255,255,0.18); }
+            .city-ob-btn:focus-visible { outline: 2px solid var(--brand-blue); outline-offset: 1px; }
+            .city-ob-title { color: #eef5f3; font-family: var(--font-body); font-size: var(--text-sm); font-weight: 700; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+            @media (max-width: 560px) { .city-ob-wide { display: none; } .city-ob-btn { padding: 0 10px; min-width: 44px; min-height: 44px; } .city-office-bar { gap: 4px; } .city-office-hint { white-space: normal; text-align: center; width: max-content; max-width: calc(100% - 24px); } }
+            .city-office-hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 61; padding: 6px 12px; border-radius: var(--radius-full); background: rgba(9,20,26,0.7); color: #dfe9e6; font-family: var(--font-body); font-size: var(--text-2xs); white-space: nowrap; pointer-events: none; }
+            .city-office-panel { top: 62px; bottom: auto; max-height: calc(100% - 76px); }
             .city-part { min-height: 36px; padding: 0 10px; border-radius: var(--radius-full); border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text-secondary); font-family: var(--font-body); font-size: var(--text-xs); cursor: pointer; }
             .city-part[aria-pressed="true"] { border-color: var(--brand-blue); background: rgba(14,165,160,0.12); color: var(--text-primary); }
             .city-part:focus-visible { outline: 2px solid var(--brand-blue); outline-offset: 2px; }`}</style>
