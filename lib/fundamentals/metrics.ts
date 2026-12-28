@@ -33,6 +33,9 @@ export type FundamentalMetrics = {
   operatingMarginTrend: Trend | null;
   financial: boolean;
   quality: Quality;
+  // for enterprise value and Greenblatt's Magic Formula
+  ebitTtm?: number | null;        // operating income, last 12 months
+  balance?: { debt: number | null; cash: number | null; equity: number | null };
 };
 
 // Piotroski F-Score, Altman Z, ROIC and cash-flow consistency, from the annual statements.
@@ -196,7 +199,22 @@ export function computeMetrics(f: CompanyFundamentals, price: number | null): Fu
     netMarginTrend: rolling("netIncome"), operatingMarginTrend: rolling("operatingIncome"),
     financial: f.financial,
     quality: quality(f, price, shares),
+    ebitTtm: useQ ? sum4(qs, last, "operatingIncome") : lastA?.operatingIncome ?? null,
+    balance: { debt: bs?.totalDebt ?? null, cash: bs?.cash ?? null, equity: bs?.equity ?? null },
   };
+}
+
+// Greenblatt's two numbers: earnings yield (operating profit ÷ enterprise value: how cheap) and
+// return on capital (operating profit ÷ debt + equity: how good). Null when they can't be computed
+// or don't apply (banks and insurers, negative capital).
+export function magicInputs(m: FundamentalMetrics): { earningsYield: number; returnOnCapital: number } | null {
+  if (m.financial || m.ebitTtm == null || !m.balance || m.marketCap == null) return null;
+  const { debt, cash, equity } = m.balance;
+  if (equity == null || equity <= 0) return null;
+  const ev = m.marketCap + (debt ?? 0) - (cash ?? 0);
+  const capital = (debt ?? 0) + equity;
+  if (ev <= 0 || capital <= 0) return null;
+  return { earningsYield: m.ebitTtm / ev, returnOnCapital: m.ebitTtm / capital };
 }
 
 // The same metrics at a different price (screens store price-free metrics and price them live).

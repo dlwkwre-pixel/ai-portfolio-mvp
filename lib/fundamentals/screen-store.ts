@@ -100,7 +100,7 @@ export async function refreshScreenStore(opts: { budgetMs: number; maxAgeMs?: nu
   const store = await getScreenStore();
   const maxAge = opts.maxAgeMs ?? 7 * DAY;
   const queue = Object.keys(universe.rows)
-    .filter((t) => !store.rows[t] || Date.now() - Date.parse(store.rows[t].fetchedAt) > maxAge || (store.rows[t].metrics.ttm.asOf != null && !store.rows[t].metrics.quality))
+    .filter((t) => !store.rows[t] || Date.now() - Date.parse(store.rows[t].fetchedAt) > maxAge || (store.rows[t].metrics.ttm.asOf != null && (!store.rows[t].metrics.quality || !store.rows[t].metrics.balance)))
     .sort((a, b) => (store.rows[a] ? Date.parse(store.rows[a].fetchedAt) : 0) - (store.rows[b] ? Date.parse(store.rows[b].fetchedAt) : 0));
   let refreshed = 0, failed = 0, i = 0;
   const conc = opts.concurrency ?? 4;
@@ -138,4 +138,23 @@ function emptyMetrics(): FundamentalMetrics {
     grossMargin: null, operatingMargin: null, netMargin: null, netMarginTrend: null, operatingMarginTrend: null, financial: false,
     quality: { piotroski: null, altmanZ: null, altmanParts: null, roicAvg: null, roicYears: 0, fcfPositiveYears: 0, fcfYears: 0 },
   };
+}
+
+// Recompute every row's metrics from the filings already cached (no SEC calls): for when the
+// metrics gain a field and the store should catch up at once.
+export async function rebuildScreenFromCache(): Promise<{ rebuilt: number }> {
+  const store = await getScreenStore();
+  let rebuilt = 0;
+  const tickers = Object.keys(store.rows);
+  for (let i = 0; i < tickers.length; i += 20) {
+    await Promise.all(tickers.slice(i, i + 20).map(async (t) => {
+      const f = await getCompanyFundamentals(t, { cacheOnly: true, maxAgeMs: Number.POSITIVE_INFINITY });
+      if (!f || (f.annual.length === 0 && f.quarterly.length === 0)) return;
+      store.rows[t] = { ...store.rows[t], metrics: computeMetrics(f, null), latestFiled: f.latestFiled };
+      rebuilt++;
+    }));
+  }
+  store.at = new Date().toISOString();
+  await kvSet("screen:store:v1", store, 60 * DAY);
+  return { rebuilt };
 }

@@ -16,7 +16,10 @@ const pct = (n: number | null) => (n == null ? "—" : `${n < 0 ? "−" : ""}${M
 const cap = (n: number | null) => (n == null ? "" : n >= 1e12 ? `$${(n / 1e12).toFixed(1)}T` : n >= 1e9 ? `$${(n / 1e9).toFixed(0)}B` : `$${(n / 1e6).toFixed(0)}M`);
 
 export default function RuleScreener({ onOpen }: { onOpen: (ticker: string) => void }) {
-  const [sets, setSets] = useState<{ id: string; name: string }[]>((Object.keys(PRESETS) as (keyof typeof PRESETS)[]).map((id) => ({ id: `p:${id}`, name: `${PRESETS[id].name} (preset)` })));
+  const [sets, setSets] = useState<{ id: string; name: string }[]>([
+    ...(Object.keys(PRESETS) as (keyof typeof PRESETS)[]).map((id) => ({ id: `p:${id}`, name: `${PRESETS[id].name} (preset)` })),
+    { id: "p:magic_formula", name: "Magic Formula (ranking)" },
+  ]);
   const [setId, setSetId] = useState("p:lynch_growth");
   const [scope, setScope] = useState<string>("sp500");
   const [data, setData] = useState<ScreenResponse | null>(null);
@@ -47,8 +50,9 @@ export default function RuleScreener({ onOpen }: { onOpen: (ticker: string) => v
 
   const loading = loadedKey !== key;
   const hits = data?.hits ?? [];
+  const magic = data?.mode === "magic";
   const top = hits.filter((h) => h.verdict === "passes" || h.verdict === "close");
-  const shown: ScreenHit[] = showAll ? hits : top.length > 0 ? top.slice(0, 25) : hits.slice(0, 10);
+  const shown: ScreenHit[] = showAll ? hits : magic ? hits.slice(0, 30) : top.length > 0 ? top.slice(0, 25) : hits.slice(0, 10);
 
   return (
     <div style={{ marginBottom: "28px", padding: "14px 16px", borderRadius: "var(--radius-lg)", background: "var(--card-bg)", border: "1px solid var(--border-subtle)" }}>
@@ -70,6 +74,7 @@ export default function RuleScreener({ onOpen }: { onOpen: (ticker: string) => v
         {loading ? "Screening…"
           : !data || data.error ? (data?.error ?? "Couldn't run the screen.")
           : data.counts.checked === 0 ? (data.coverage === 0 ? "The screener's financials are still loading for the first time. Check back shortly." : "No stocks with SEC financials in this group yet.")
+          : magic ? `Greenblatt's Magic Formula: ${data.counts.checked} companies ranked by earnings yield (cheap) plus return on capital (good); best combined rank first. Banks and insurers are left out.${data.pricedLive ? "" : " Prices may be a day old."}`
           : `${data.counts.passes} pass every rule, ${data.counts.close} come close, out of ${data.counts.checked} checked.${data.pricedLive ? "" : " Prices may be a day old."}`}
       </div>
 
@@ -84,11 +89,13 @@ export default function RuleScreener({ onOpen }: { onOpen: (ticker: string) => v
                 {`${h.name}${h.marketCap ? ` · ${cap(h.marketCap)}` : ""}`}
               </span>
               <span style={{ display: "block", fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {`PEG ${h.peg != null ? h.peg.toFixed(2) : "—"} · EPS ${pct(h.epsGrowth)}/yr · rev ${pct(h.revenueGrowth)}/yr · D/E ${h.debtToEquity != null ? h.debtToEquity.toFixed(2) : "—"}`}
+                {h.magic
+                  ? `earnings yield ${pct(h.magic.earningsYield)} · return on capital ${pct(h.magic.returnOnCapital)} · PEG ${h.peg != null ? h.peg.toFixed(2) : "—"}`
+                  : `PEG ${h.peg != null ? h.peg.toFixed(2) : "—"} · EPS ${pct(h.epsGrowth)}/yr · rev ${pct(h.revenueGrowth)}/yr · D/E ${h.debtToEquity != null ? h.debtToEquity.toFixed(2) : "—"}`}
                 {h.misses.length > 0 && <span style={{ fontFamily: "var(--font-body)" }}>{` · misses ${h.misses.join(", ")}`}</span>}
               </span>
             </span>
-            <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", fontWeight: 700, color, whiteSpace: "nowrap" }}>{`${h.passed}/${h.applicable}`}</span>
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)", fontWeight: 700, color: h.magic ? "var(--text-primary)" : color, whiteSpace: "nowrap" }}>{h.magic ? `#${h.magic.rank}` : `${h.passed}/${h.applicable}`}</span>
           </button>
         );
       })}
@@ -96,7 +103,7 @@ export default function RuleScreener({ onOpen }: { onOpen: (ticker: string) => v
       {!loading && hits.length > shown.length && (
         <Button size="sm" variant="ghost" onClick={() => setShowAll(true)}>{`Show all ${hits.length} ranked`}</Button>
       )}
-      {!loading && data && data.counts.checked > 0 && (
+      {!loading && data && data.counts.checked > 0 && !magic && (
         <div style={{ marginTop: "10px" }}>
           <FundamentalBacktest key={setId} setId={setId} label={sets.find((x) => x.id === setId)?.name.replace(" (preset)", "")} />
         </div>
