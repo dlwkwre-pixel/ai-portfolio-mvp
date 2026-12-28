@@ -257,8 +257,14 @@ export function normalizeFacts(ticker: string, cik: number, name: string, facts:
   splitAdjust([...annual, ...quarterly]);
   const sharesOut = (() => {
     const list = facts["dei"]?.["EntityCommonStockSharesOutstanding"]?.units?.["shares"] ?? [];
-    const last = [...list].sort((a, b) => a.end.localeCompare(b.end)).at(-1);
-    return last ? last.val : null;
+    // companies with several share classes (Mastercard, Alphabet) file one count per class on
+    // the same date: add them up
+    const latest = [...list].map((x) => x.end).sort().at(-1);
+    if (!latest) return null;
+    const byFiling = new Map<string, number>();
+    for (const x of list) if (x.end === latest) byFiling.set(`${x.filed ?? ""}|${x.val}`, x.val);
+    const total = [...byFiling.values()].reduce((a, b) => a + b, 0);
+    return total > 0 ? total : null;
   })();
   const latestFiled = [...annual, ...quarterly].map((p) => p.filed).filter((d): d is string => !!d).sort().at(-1) ?? null;
   const g = facts["us-gaap"] ?? {};

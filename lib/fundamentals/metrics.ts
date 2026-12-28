@@ -190,7 +190,11 @@ export function computeMetrics(f: CompanyFundamentals, price: number | null): Fu
     return trend(pts);
   };
 
-  const shares = f.sharesOutstanding ?? qs[last]?.dilutedShares ?? lastA?.dilutedShares ?? null;
+  // shares outstanding from the cover page, unless it's far from the diluted count the income
+  // statement uses (a single share class reported, or a spin-off's odd first filing)
+  const diluted = qs[last]?.dilutedShares ?? lastA?.dilutedShares ?? null;
+  const cover = f.sharesOutstanding;
+  const shares = cover && diluted ? (cover / diluted > 0.6 && cover / diluted < 1.6 ? cover : diluted) : cover ?? diluted;
   return {
     price, shares, marketCap: price != null && shares ? price * shares : null,
     ttm, pe, peg, epsGrowth3y, epsGrowthYoy, revenueGrowth3y, revenueGrowthYoy, growthForPeg,
@@ -214,14 +218,20 @@ export function magicInputs(m: FundamentalMetrics): { earningsYield: number; ret
   const ev = m.marketCap + (debt ?? 0) - (cash ?? 0);
   const capital = (debt ?? 0) + equity;
   if (ev <= 0 || capital <= 0) return null;
-  return { earningsYield: m.ebitTtm / ev, returnOnCapital: m.ebitTtm / capital };
+  const earningsYield = m.ebitTtm / ev;
+  // past 100% means the inputs disagree (a spin-off's first filings, a bad share count)
+  if (earningsYield > 1) return null;
+  return { earningsYield, returnOnCapital: m.ebitTtm / capital };
 }
 
 // The same metrics at a different price (screens store price-free metrics and price them live).
-export function withPrice(m: FundamentalMetrics, price: number | null): FundamentalMetrics {
+// `marketCap`: an exchange-computed value when known (it handles several share classes, which
+// the filings' cover-page share count often doesn't).
+export function withPrice(m: FundamentalMetrics, price: number | null, marketCap?: number | null): FundamentalMetrics {
   const pe = price != null && price > 0 && m.ttm.eps != null && m.ttm.eps > 0 ? price / m.ttm.eps : null;
   const peg = pe != null && m.growthForPeg && m.growthForPeg.value > 0 ? pe / (m.growthForPeg.value * 100) : null;
   const q = m.quality;
-  const altmanZ = q?.altmanParts && price != null && m.shares ? q.altmanParts.base + 0.6 * (price * m.shares) / q.altmanParts.totalLiabilities : null;
-  return { ...m, price, pe, peg, marketCap: price != null && m.shares ? price * m.shares : null, quality: q ? { ...q, altmanZ } : q };
+  const cap = marketCap && marketCap > 0 ? marketCap : price != null && m.shares ? price * m.shares : null;
+  const altmanZ = q?.altmanParts && cap != null ? q.altmanParts.base + 0.6 * cap / q.altmanParts.totalLiabilities : null;
+  return { ...m, price, pe, peg, marketCap: cap, quality: q ? { ...q, altmanZ } : q };
 }

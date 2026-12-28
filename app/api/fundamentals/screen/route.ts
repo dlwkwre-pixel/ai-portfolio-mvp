@@ -48,7 +48,7 @@ export async function GET(req: NextRequest) {
     if (scope === "ndx" && !u?.ndx) continue;
     if (mine && !mine.has(row.ticker)) continue;
     if (row.metrics.ttm.asOf == null) continue;   // no statements (ETF, foreign filer)
-    const m = withPrice(row.metrics, u?.price ?? null);
+    const m = withPrice(row.metrics, u?.price ?? null, u?.marketCap ?? null);
     if (magic) {
       const mi = magicInputs(m);
       if (!mi || mi.earningsYield <= 0 || mi.returnOnCapital <= 0) continue;
