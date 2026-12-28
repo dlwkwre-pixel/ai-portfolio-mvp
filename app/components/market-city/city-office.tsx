@@ -295,12 +295,14 @@ function fallbackSky(): THREE.Texture {
   return t;
 }
 
-export default function CityOffice({ data, cityView, onMonitor, still }: {
+export default function CityOffice({ data, cityView, onMonitor, still, onReady }: {
   data: OfficeData;
   cityView: THREE.Texture | null;
   onMonitor: (id: MonitorId) => void;
   still: boolean;
+  onReady?: () => void;   // the room has mounted (its code loaded): safe to cut to it
 }) {
+  useLayoutEffect(() => { onReady?.(); }, [data.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const floor = useFloorTexture([W / 2.5, D / 2.5]);
   const [sky] = useState(fallbackSky);
   const accent = data.color;

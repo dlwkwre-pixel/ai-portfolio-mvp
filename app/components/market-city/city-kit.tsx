@@ -175,33 +175,32 @@ export function tintGlass(score: string, amount = 0.42): string {
   return "#" + new THREE.Color(CITY_COLORS.glass).lerp(new THREE.Color(score), amount).getHexString();
 }
 
-// Stone podium with lit storefronts and a thin canopy: the "base" of every landmark.
+// Stone podium with lit storefronts and a thin canopy: the "base" of every landmark. Merged into
+// one mesh per material (4 draw calls instead of 10).
+const podiumMats = new Map<string, THREE.Material>();
+function podiumMat(kind: string, color: string, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) {
+  const k = `${kind}|${color}`;
+  if (!podiumMats.has(k)) podiumMats.set(k, new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...extra }));
+  return podiumMats.get(k)!;
+}
 export function Podium({ w, d, h = 0.55, color = CITY_COLORS.stone, glow = CITY_COLORS.lit }: { w: number; d: number; h?: number; color?: string; glow?: string }) {
+  const parts = useMemo(() => {
+    const faces = [[0, d / 2, w, 0], [0, -d / 2, w, Math.PI], [w / 2, 0, d, Math.PI / 2], [-w / 2, 0, d, -Math.PI / 2]] as const;
+    const at = (x: number, z: number, ry: number, ox: number, oy: number, oz: number): [number, number, number] =>
+      [x + Math.cos(ry) * ox + Math.sin(ry) * oz, oy, z - Math.sin(ry) * ox + Math.cos(ry) * oz];
+    return {
+      stone: [{ p: [0, h / 2, 0], s: [w, h, d] }] as BoxSpec[],
+      glass: faces.map(([x, z, len, ry]) => ({ p: at(x, z, ry, 0, h * 0.42, 0.006), s: [len * 0.86, h * 0.5, 0.004], r: [0, ry, 0] })) as BoxSpec[],
+      canopy: faces.map(([x, z, len, ry]) => ({ p: at(x, z, ry, 0, h * 0.74, 0.09), s: [len * 0.9, 0.035, 0.18], r: [0, ry, 0] })) as BoxSpec[],
+      cornice: [{ p: [0, h + 0.025, 0], s: [w + 0.08, 0.05, d + 0.08] }] as BoxSpec[],
+    };
+  }, [w, d, h]);
   return (
     <group>
-      <mesh position={[0, h / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[w, h, d]} />
-        <meshStandardMaterial color={color} roughness={0.85} />
-      </mesh>
-      {/* storefront glass, set slightly in from the stone on all four sides */}
-      {([[0, d / 2, w, 0], [0, -d / 2, w, Math.PI], [w / 2, 0, d, Math.PI / 2], [-w / 2, 0, d, -Math.PI / 2]] as const).map(([x, z, len, ry], i) => (
-        <group key={i} position={[x, 0, z]} rotation={[0, ry, 0]}>
-          <mesh position={[0, h * 0.42, 0.006]}>
-            <planeGeometry args={[len * 0.86, h * 0.5]} />
-            <meshStandardMaterial color={glow} emissive={glow} emissiveIntensity={0.9} roughness={0.4} />
-          </mesh>
-          {/* canopy */}
-          <mesh position={[0, h * 0.74, 0.09]} castShadow>
-            <boxGeometry args={[len * 0.9, 0.035, 0.18]} />
-            <meshStandardMaterial color={CITY_COLORS.steel} roughness={0.5} metalness={0.4} />
-          </mesh>
-        </group>
-      ))}
-      {/* cornice */}
-      <mesh position={[0, h + 0.025, 0]} castShadow>
-        <boxGeometry args={[w + 0.08, 0.05, d + 0.08]} />
-        <meshStandardMaterial color={CITY_COLORS.concreteDark} roughness={0.8} />
-      </mesh>
+      <MergedBoxes boxes={parts.stone} material={podiumMat("stone", color, { roughness: 0.85 })} />
+      <MergedBoxes boxes={parts.glass} material={podiumMat("glass", glow, { emissive: new THREE.Color(glow), emissiveIntensity: 0.9, roughness: 0.4 })} castShadow={false} />
+      <MergedBoxes boxes={parts.canopy} material={podiumMat("canopy", CITY_COLORS.steel, { roughness: 0.5, metalness: 0.4 })} />
+      <MergedBoxes boxes={parts.cornice} material={podiumMat("cornice", CITY_COLORS.concreteDark)} />
     </group>
   );
 }
@@ -240,16 +239,18 @@ export function RoofKit({ w, d, y, seed = 1, tank = true }: { w: number; d: numb
     const units = Array.from({ length: 2 + Math.floor(r() * 3) }, () => ({
       x: (r() - 0.5) * (w - 0.5), z: (r() - 0.5) * (d - 0.5), sx: 0.22 + r() * 0.3, sy: 0.1 + r() * 0.12, sz: 0.18 + r() * 0.22,
     }));
-    return { units, tankAt: [(r() - 0.5) * (w - 0.6), (r() - 0.5) * (d - 0.6)] as [number, number] };
+    return {
+      units, tankAt: [(r() - 0.5) * (w - 0.6), (r() - 0.5) * (d - 0.6)] as [number, number],
+      unitBoxes: units.map((u) => ({ p: [u.x, u.sy / 2, u.z], s: [u.sx, u.sy, u.sz] })) as BoxSpec[],
+      parapets: [
+        { p: [0, 0.05, d / 2 - 0.02], s: [w, 0.1, 0.03] }, { p: [0, 0.05, -d / 2 + 0.02], s: [w, 0.1, 0.03] },
+        { p: [w / 2 - 0.02, 0.05, 0], s: [0.03, 0.1, d] }, { p: [-w / 2 + 0.02, 0.05, 0], s: [0.03, 0.1, d] },
+      ] as BoxSpec[],
+    };
   }, [w, d, seed]);
   return (
     <group position={[0, y, 0]}>
-      {parts.units.map((u, i) => (
-        <mesh key={i} position={[u.x, u.sy / 2, u.z]} castShadow>
-          <boxGeometry args={[u.sx, u.sy, u.sz]} />
-          <meshStandardMaterial color={i % 2 ? CITY_COLORS.steelLight : CITY_COLORS.steel} roughness={0.6} metalness={0.3} />
-        </mesh>
-      ))}
+      <MergedBoxes boxes={parts.unitBoxes} material={podiumMat("hvac", CITY_COLORS.steel, { roughness: 0.6, metalness: 0.3 })} />
       {tank && (
         <group position={[parts.tankAt[0], 0, parts.tankAt[1]]}>
           <mesh position={[0, 0.2, 0]} castShadow>
@@ -266,10 +267,7 @@ export function RoofKit({ w, d, y, seed = 1, tank = true }: { w: number; d: numb
         </group>
       )}
       {/* parapet railing */}
-      <mesh position={[0, 0.05, d / 2 - 0.02]}><boxGeometry args={[w, 0.1, 0.03]} /><meshStandardMaterial color={CITY_COLORS.concreteDark} /></mesh>
-      <mesh position={[0, 0.05, -d / 2 + 0.02]}><boxGeometry args={[w, 0.1, 0.03]} /><meshStandardMaterial color={CITY_COLORS.concreteDark} /></mesh>
-      <mesh position={[w / 2 - 0.02, 0.05, 0]}><boxGeometry args={[0.03, 0.1, d]} /><meshStandardMaterial color={CITY_COLORS.concreteDark} /></mesh>
-      <mesh position={[-w / 2 + 0.02, 0.05, 0]}><boxGeometry args={[0.03, 0.1, d]} /><meshStandardMaterial color={CITY_COLORS.concreteDark} /></mesh>
+      <MergedBoxes castShadow={false} material={podiumMat("parapet", CITY_COLORS.concreteDark)} boxes={parts.parapets} />
     </group>
   );
 }

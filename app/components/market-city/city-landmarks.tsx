@@ -79,7 +79,6 @@ export function RegimeTower({ score, level, dims }: { score: number; level: Regi
           <meshBasicMaterial color={beacon} toneMapped={false} />
         </mesh>
         <Halos points={[[0, 1.84, 0]]} color={beacon} size={1.4} />
-        <pointLight position={[0, 1.1, 0]} color={beacon} intensity={6} distance={9} decay={1.6} />
       </group>
     </group>
   );

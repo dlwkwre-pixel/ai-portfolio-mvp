@@ -113,8 +113,16 @@ export default function MarketRegimePanel() {
   const [monitor, setMonitor] = useState<MonitorId | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [fade, setFade] = useState(false);
+  const [entering, setEntering] = useState(false);   // camera pushing in toward the glass
+  const [arriving, setArriving] = useState(false);   // camera backing out after an office
   const timers = useRef<number[]>([]);
   useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), []);
+  // warm the office code in the background once the city is up, so the first fly-in has no wait
+  useEffect(() => {
+    if (!loaded) return;
+    const id = window.setTimeout(() => { void import("./city-office"); }, 2500);
+    return () => window.clearTimeout(id);
+  }, [loaded]);
   const later = (ms: number, fn: () => void) => { timers.current.push(window.setTimeout(fn, ms)); };
   const timelineRef = useRef<HTMLDivElement>(null);
   const [tabVisible, setTabVisible] = useState(true);
@@ -140,13 +148,17 @@ export default function MarketRegimePanel() {
       else if (detailsOpen) setDetailsOpen(false);
       else if (office) {
         setFade(true); setDetailsOpen(false);
-        timers.current.push(window.setTimeout(() => setOffice(null), 240), window.setTimeout(() => setFade(false), 520), window.setTimeout(() => setSelected(null), 760));
+        timers.current.push(
+          window.setTimeout(() => { setOffice(null); setArriving(!reduced); }, 180),
+          window.setTimeout(() => setFade(false), 360),
+          window.setTimeout(() => { setSelected(null); setArriving(false); }, reduced ? 360 : 1350),
+        );
       }
       else { setSelected(null); setOverlay(null); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, overlay, office, monitor, detailsOpen]);
+  }, [selected, overlay, office, monitor, detailsOpen, reduced]);
 
   useEffect(() => {
     let live = true;
@@ -184,25 +196,34 @@ export default function MarketRegimePanel() {
   }, [office, regime, points]);
 
   const officeOrder: CitySelection[] = ["tower", ...DIMENSION_ORDER];
+  // approach (0.85s) → push into the glass (0.65s) → a quick fade into the room's warm light →
+  // inside, the camera settles from the corner into the desk view (2s). Reduced motion: just a fade.
   const enterOffice = (k: CitySelection) => {
-    setSelected(k); setTouched(true); setPlaying(false); setOverlay(null); setMonitor(null); setDetailsOpen(false);
-    const glide = reduced ? 0 : 900;
-    later(glide, () => setFade(true));
-    later(glide + 240, () => setOffice(k));
-    later(glide + 720, () => setFade(false));
+    setSelected(k); setTouched(true); setPlaying(false); setOverlay(null); setMonitor(null); setDetailsOpen(false); setArriving(false);
+    if (reduced) {
+      setFade(true);
+      later(200, () => setOffice(k));
+      later(3500, () => setFade(false));
+      return;
+    }
+    void import("./city-office");                 // make sure the room's code is loaded by the cut
+    later(850, () => setEntering(true));
+    later(1300, () => setFade(true));             // the glass: fade starts just before the push ends
+    later(1480, () => { setOffice(k); setEntering(false); });
+    later(4500, () => setFade(false));            // safety net; normally onOfficeShown lifts it
   };
   const exitOffice = () => {
     setFade(true); setMonitor(null); setDetailsOpen(false);
-    later(240, () => setOffice(null));
-    later(520, () => setFade(false));
-    later(reduced ? 520 : 760, () => setSelected(null));
+    later(180, () => { setOffice(null); setArriving(!reduced); });
+    later(360, () => setFade(false));
+    later(reduced ? 360 : 1350, () => { setSelected(null); setArriving(false); });
   };
   const stepOffice = (dir: 1 | -1) => {
     if (!office) return;
     const i = officeOrder.indexOf(office), next = officeOrder[(i + dir + officeOrder.length) % officeOrder.length];
     setFade(true); setMonitor(null); setDetailsOpen(false);
-    later(240, () => { setOffice(next); setSelected(next); });
-    later(720, () => setFade(false));
+    later(200, () => { setOffice(next); setSelected(next); });
+    later(3500, () => setFade(false));            // safety net; onOfficeShown lifts it as soon as it's ready
   };
 
   const simple = (
@@ -297,7 +318,7 @@ export default function MarketRegimePanel() {
           <MarketCityScene score={sceneScore} level={viewingPast ? levelForScore(point!.score) : regime.level} label={viewingPast ? point!.label : regime.label} dimensions={sceneDims}
             changes={moves.map((c) => ({ key: c.key, delta: c.delta, from: c.from, to: c.to }))} changeLabel={period} readings={readingLines}
             updatedLabel={viewingPast ? new Date(`${point!.date}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : `Updated ${updatedTime}`}
-            selected={selected} hovered={hovered} onSelect={enterOffice} onHover={setHovered} office={officeData} onMonitor={setMonitor}
+            selected={selected} hovered={hovered} onSelect={enterOffice} onHover={setHovered} office={officeData} onMonitor={setMonitor} entering={entering} arriving={arriving} onOfficeShown={() => setFade(false)}
             active={onScreen && tabVisible} drift={!touched && !reduced} onInteract={() => setTouched(true)} reduced={reduced} />
         </SceneBoundary>
         {/* office toolbar: back, previous / next building, the full details */}
@@ -317,7 +338,8 @@ export default function MarketRegimePanel() {
         {office && officeData && monitor && (
           <CityOfficePanel data={officeData} monitor={monitor} onClose={() => setMonitor(null)} onPick={setMonitor} still={reduced} />
         )}
-        <div aria-hidden style={{ position: "absolute", inset: 0, background: "var(--dark-panel)", opacity: fade ? 1 : 0, transition: `opacity ${reduced ? 0 : 220}ms ease`, pointerEvents: "none", zIndex: 70 }} />
+        {/* the pass through the glass: a quick fade into warm interior light (not a cut to black) */}
+        <div aria-hidden style={{ position: "absolute", inset: 0, background: "radial-gradient(circle at 50% 55%, var(--bg-elevated), var(--card-bg))", opacity: fade ? 1 : 0, transition: `opacity ${reduced ? 0 : fade ? 160 : 320}ms ease`, pointerEvents: "none", zIndex: 70 }} />
         {/* dock */}
         {!selected && !office && (
           <div className="city-dock" role="toolbar" aria-label="City controls">

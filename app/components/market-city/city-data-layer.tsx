@@ -168,8 +168,17 @@ export function Labels({ labels, active, compact, onSelect, onHover }: {
   const { camera, size } = useThree();
   const boxes = useRef(new Map<string, { wrap: HTMLDivElement | null; line: HTMLDivElement | null; chip: HTMLDivElement | null }>());
   const last = useRef("");
+  const lastCam = useRef("");
+  const sizes = useRef(new Map<string, { w: number; h: number; sig: string }>());
+  const written = useRef(new Map<string, string>());
   const v = useMemo(() => new THREE.Vector3(), []);
+  // a cheap fingerprint of everything placement depends on; skip the frame when nothing moved
+  const labelSig = labels.map((l) => `${l.id}|${l.anchor.join(",")}|${l.score}|${l.line2 ?? ""}|${l.change ?? ""}|${l.priority}`).join(";") + `|${active}|${compact}`;
   useFrame(() => {
+    const e = camera.matrixWorld.elements, pm = camera.projectionMatrix.elements;
+    const camSig = `${e[0].toFixed(4)},${e[2].toFixed(4)},${e[5].toFixed(4)},${e[12].toFixed(3)},${e[13].toFixed(3)},${e[14].toFixed(3)},${pm[0].toFixed(4)},${pm[8].toFixed(4)}|${size.width}x${size.height}|${labelSig}`;
+    if (camSig === lastCam.current) return;
+    lastCam.current = camSig;
     const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
     const order = [...labels].sort((a, b) => (b.id === active ? 1e6 : b.priority) - (a.id === active ? 1e6 : a.priority));
     const out: string[] = [];
@@ -178,7 +187,11 @@ export function Labels({ labels, active, compact, onSelect, onHover }: {
       if (!el?.chip || !el.wrap || !el.line) continue;
       v.set(...l.anchor).project(camera);
       const sx = (v.x * 0.5 + 0.5) * size.width, sy = (-v.y * 0.5 + 0.5) * size.height;
-      const w = el.chip.offsetWidth || 90, h = el.chip.offsetHeight || 32;
+      // chip size: measured once per content change (reading layout every frame is what's slow)
+      const sig = `${l.score}|${l.line2 ?? ""}|${l.change ?? ""}|${l.id === active}|${compact}`;
+      let sz = sizes.current.get(l.id);
+      if (!sz || sz.sig !== sig || !sz.w) { sz = { w: el.chip.offsetWidth || 90, h: el.chip.offsetHeight || 32, sig }; sizes.current.set(l.id, sz); }
+      const w = sz.w, h = sz.h;
       // keep the chip inside the canvas horizontally
       const clampDx = (dx: number) => Math.min(Math.max(dx, w / 2 + 4 - sx), size.width - 4 - w / 2 - sx);
       const hits = (dx: number, lf: number) => placed.some((p) => !(sx + dx + w / 2 + 4 < p.x0 || sx + dx - w / 2 - 4 > p.x1 || sy - lf + 3 < p.y0 || sy - lf - h - 3 > p.y1));
@@ -198,12 +211,16 @@ export function Labels({ labels, active, compact, onSelect, onHover }: {
       const { dx, lift } = best ?? { dx: clampDx(0), lift: 6 };
       if (visible) placed.push({ x0: sx + dx - w / 2, x1: sx + dx + w / 2, y0: sy - lift - h, y1: sy - lift });
       out.push(`${l.id}:${lift}:${dx}:${visible ? 1 : 0}`);
-      el.wrap.style.transform = `translate(calc(-50% + ${dx}px), calc(-100% - ${lift}px))`;
-      // leader line from the building to the chip's bottom edge
-      el.line.style.height = `${Math.hypot(dx, lift)}px`;
-      el.line.style.transform = `translateX(-0.5px) rotate(${Math.atan2(dx, lift)}rad)`;
-      el.wrap.style.visibility = visible ? "visible" : "hidden";
-      el.line.style.visibility = visible ? "visible" : "hidden";
+      const state = `${Math.round(dx)}|${lift}|${visible}`;
+      if (written.current.get(l.id) !== state) {
+        written.current.set(l.id, state);
+        el.wrap.style.transform = `translate(calc(-50% + ${Math.round(dx)}px), calc(-100% - ${lift}px))`;
+        // leader line from the building to the chip's bottom edge
+        el.line.style.height = `${Math.hypot(dx, lift)}px`;
+        el.line.style.transform = `translateX(-0.5px) rotate(${Math.atan2(dx, lift)}rad)`;
+        el.wrap.style.visibility = visible ? "visible" : "hidden";
+        el.line.style.visibility = visible ? "visible" : "hidden";
+      }
     }
     last.current = out.join("|");
   });

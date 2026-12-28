@@ -176,7 +176,6 @@ export function GrowthTower({ score, w, d }: Props) {
           <meshStandardMaterial color="#4f6a5a" transparent opacity={0.55} side={THREE.DoubleSide} />
         </mesh>
         <Halos points={[[0, frameH * 0.62, 0], [-topW * 0.2, frameH * 0.85, topD * 0.1]]} color="#fff3d6" size={0.5} />
-        <pointLight position={[0, frameH * 0.7, 0]} color="#fff0cc" intensity={1.2} distance={2.5} />
       </group>
       <group position={[topW * 0.28, topY, -topD * 0.12]} scale={1.35}>
         <Crane height={(frameH + 1.25) / 1.35} jib={1.9} />

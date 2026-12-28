@@ -7,7 +7,12 @@ import * as THREE from "three";
 // Camera for the Market City: compute the overview framing (main buildings fill ~78% of the frame
 // height), glide to a picked building and back, a slow idle sway, and the side-panel view offset.
 
-export type Shot = { target: [number, number, number]; position: [number, number, number] };
+export type Shot = {
+  target: [number, number, number]; position: [number, number, number];
+  ms?: number; ease?: "in" | "out" | "inOut";                                  // timed, eased move
+  from?: { target: [number, number, number]; position: [number, number, number] };  // cut here first
+  id?: string;                                                                  // distinguishes identical shots (each office)
+};
 
 type Controls = { target: THREE.Vector3; update: () => void; addEventListener?: (t: string, f: () => void) => void; removeEventListener?: (t: string, f: () => void) => void } | null;
 
@@ -49,27 +54,46 @@ export function useOverviewShot(points: THREE.Vector3[], elevation: number, fov:
   }, [points, elevation, fov, size.width, size.height]);
 }
 
-// Glides camera + orbit target to `goal`; snaps on the first shot or with reduced motion. Lets go
-// the moment the person drags. With `sway`, drifts slowly side to side around the goal.
-export function CameraRig({ goal, reduced, sway, snapKey = "" }: { goal: Shot | null; reduced: boolean; sway: boolean; snapKey?: string }) {
+// Moves camera + orbit target to `goal`. A goal with `ms` is a timed, eased move (cinematic: the
+// office approach, push-in and settle); without it, a soft glide. `from` snaps the camera there
+// first (the cut inside the fade) and moves on from it. Snaps on the very first shot and with
+// reduced motion. Lets go the moment the person drags. With `sway`, drifts slowly when idle.
+export type Ease = "in" | "out" | "inOut";
+const EASE: Record<Ease, (t: number) => number> = {
+  in: (t) => t * t * t,
+  out: (t) => 1 - Math.pow(1 - t, 3),
+  inOut: (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
+};
+
+export function CameraRig({ goal, reduced, sway }: { goal: Shot | null; reduced: boolean; sway: boolean }) {
   const { camera, controls, invalidate } = useThree() as unknown as { camera: THREE.PerspectiveCamera; controls: Controls; invalidate: () => void };
   const moving = useRef(true);
   const first = useRef(true);
   const userTurned = useRef(false);
+  const lastKey = useRef<string | null>(null);
+  // the timed move in progress, tied to the goal it belongs to (a new goal always starts a new move
+  // from wherever the camera is — never finishes an old one)
+  const tween = useRef<{ t0: number; p0: THREE.Vector3; q0: THREE.Vector3 } | null>(null);
   const [tgt] = useState(() => new THREE.Vector3());
   const [pos] = useState(() => new THREE.Vector3());
-  const goalKey = goal ? [...goal.target, ...goal.position].map((n) => n.toFixed(2)).join(",") : "";
-  useEffect(() => { moving.current = true; userTurned.current = false; invalidate(); }, [goalKey, invalidate]);
-  // jump (no glide) when switching between the city and an office: the fade covers the cut
-  useEffect(() => { first.current = true; moving.current = true; invalidate(); }, [snapKey, invalidate]);
+  const goalKey = goal ? [goal.id ?? "", ...goal.target, ...goal.position, ...(goal.from ? [...goal.from.target, ...goal.from.position] : [])].map((n) => (typeof n === "number" ? n.toFixed(2) : n)).join(",") : "";
+  useEffect(() => { invalidate(); }, [goalKey, invalidate]);
   useEffect(() => {
     if (!controls?.addEventListener) return;
-    const stop = () => { moving.current = false; userTurned.current = true; };
+    const stop = () => { moving.current = false; userTurned.current = true; tween.current = null; };
     controls.addEventListener("start", stop);
     return () => controls.removeEventListener?.("start", stop);
   }, [controls]);
   useFrame((state) => {
     if (!controls || !goal) return;
+    if (goalKey !== lastKey.current) {
+      lastKey.current = goalKey;
+      moving.current = true; userTurned.current = false; tween.current = null;
+      if (goal.ms && !first.current && !reduced) {
+        if (goal.from) placeCamera(camera, controls, goal.from);
+        tween.current = { t0: state.clock.elapsedTime, p0: camera.position.clone(), q0: controls.target.clone() };
+      }
+    }
     if (sway && !moving.current && !userTurned.current && !reduced) {
       // idle: a slow side-to-side drift around the overview (decorative)
       const a = Math.sin(state.clock.elapsedTime * 0.12) * 0.18;
@@ -83,6 +107,16 @@ export function CameraRig({ goal, reduced, sway, snapKey = "" }: { goal: Shot | 
     if (!moving.current) return;
     tgt.set(...goal.target);
     pos.set(...goal.position);
+    const tw = tween.current;
+    if (tw && goal.ms) {
+      const t = Math.min(1, ((state.clock.elapsedTime - tw.t0) * 1000) / goal.ms);
+      const e = EASE[goal.ease ?? "inOut"](t);
+      camera.position.lerpVectors(tw.p0, pos, e);
+      controls.target.lerpVectors(tw.q0, tgt, e);
+      controls.update();
+      if (t >= 1) { moving.current = false; tween.current = null; } else invalidate();
+      return;
+    }
     const k = first.current || reduced ? 1 : 0.085;
     controls.target.lerp(tgt, k);
     camera.position.lerp(pos, k);
@@ -92,6 +126,10 @@ export function CameraRig({ goal, reduced, sway, snapKey = "" }: { goal: Shot | 
     else invalidate();
   });
   return null;
+}
+function placeCamera(camera: THREE.PerspectiveCamera, controls: Controls, s: { target: [number, number, number]; position: [number, number, number] }) {
+  camera.position.set(...s.position);
+  if (controls) { controls.target.set(...s.target); controls.update(); }
 }
 
 // With the detail panel open on a wide screen, shift the picture left so the picked building sits
@@ -109,10 +147,11 @@ export function ViewOffset({ panelOpen }: { panelOpen: boolean }) {
 }
 
 // A shot looking at one building: from the front, swung a little toward its side of the city.
-export function focusShot(x: number, z: number, top: number, elevation: number): Shot {
+export function focusShot(x: number, z: number, top: number, elevation: number, close?: { y: number; dist: number }): Shot {
   const az = THREE.MathUtils.clamp(Math.atan2(x, 16) * 0.7, -0.65, 0.65);
-  const target = new THREE.Vector3(x, top * 0.62, z);
-  const dist = Math.max(13, top * 3.6);   // the whole building, its beam and label in frame
+  const target = new THREE.Vector3(x, close ? close.y : top * 0.62, z);
+  // the whole building, its beam and label in frame — or, for the push-in, right up at the glass
+  const dist = close ? close.dist : Math.max(13, top * 3.6);
   const dir = new THREE.Vector3(Math.sin(az) * Math.cos(elevation), Math.sin(elevation), Math.cos(az) * Math.cos(elevation));
   const p = target.clone().addScaledVector(dir, dist);
   return { target: [target.x, target.y, target.z], position: [p.x, p.y, p.z] };

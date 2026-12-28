@@ -10,7 +10,7 @@ import { BlobShadow } from "./city-kit";
 import { RegimeTower, StabilityTower, regimeTowerTop, stabilityTop } from "./city-landmarks";
 import { GEO_EXTRA, GROWTH_EXTRA, GeoTower, GrowthTower, InflationTower, LiquidityTower, MacroHall, landmarkHeight } from "./city-buildings";
 import { CameraRig, CityCapture, ViewOffset, focusShot, useOverviewShot, type Shot } from "./city-camera";
-import { OFFICE_ORIGIN, OFFICE_VIEW, OFFICE_VIEW_TALL } from "./office-constants";
+import { OFFICE_ENTRY, OFFICE_ENTRY_TALL, OFFICE_ORIGIN, OFFICE_VIEW, OFFICE_VIEW_TALL } from "./office-constants";
 import type { MonitorId, OfficeData } from "./office-data";
 
 // offices load on demand, one at a time
@@ -24,7 +24,7 @@ function Lens({ near, fov }: { near: number; fov: number }) {
 }
 function setLens(cam: THREE.PerspectiveCamera, near: number, fov: number) { cam.near = near; cam.fov = fov; cam.updateProjectionMatrix(); }
 
-// Phones: render on demand and tick at 30 fps (smooth enough for trains and rain, half the battery).
+// Idle ticks at 30 fps (smooth for slow decorative motion, half the GPU work); interaction invalidates on its own.
 function FrameCap({ fps }: { fps: number }) {
   const { invalidate } = useThree();
   useEffect(() => {
@@ -45,8 +45,8 @@ function bakeShadows(gl: THREE.WebGLRenderer) { gl.shadowMap.autoUpdate = false;
 
 // dev only: expose renderer stats for performance checks
 function DevStats() {
-  const { gl } = useThree();
-  useEffect(() => { if (process.env.NODE_ENV !== "production") (window as unknown as { __cityGl?: THREE.WebGLRenderer }).__cityGl = gl; }, [gl]);
+  const { gl, camera } = useThree();
+  useEffect(() => { if (process.env.NODE_ENV !== "production") Object.assign(window, { __cityGl: gl, __cityCam: camera }); }, [gl, camera]);
   return null;
 }
 import { Beam, Labels, RailNetwork, beamHeight, type CityLabel } from "./city-data-layer";
@@ -106,7 +106,7 @@ function HoverRing({ lot, color }: { lot: Lot; color: string }) {
 export default function CityScene({
   score, level, label, dimensions, changes = [], changeLabel = null, readings = {}, updatedLabel = null,
   selected = null, hovered = null, onSelect, onHover, active = true, drift = false, onInteract, reduced = false,
-  quality: forced, compact: forcedCompact, frameOnly, office = null, onMonitor,
+  quality: forced, compact: forcedCompact, frameOnly, office = null, onMonitor, entering = false, arriving = false, onOfficeShown,
 }: {
   score: number;
   level: RegimeLevel;
@@ -129,6 +129,9 @@ export default function CityScene({
   frameOnly?: string[];
   office?: OfficeData | null;                      // inside this landmark's office
   onMonitor?: (m: MonitorId) => void;
+  entering?: boolean;                              // pushing in toward the selected building's glass
+  arriving?: boolean;                              // just came back out of an office
+  onOfficeShown?: (key: string) => void;           // the office is on screen (lift the fade)
 }) {
   const [auto] = useState<{ quality: Quality; compact: boolean }>(() => {
     if (typeof window === "undefined") return { quality: "high", compact: false };
@@ -143,34 +146,37 @@ export default function CityScene({
   const colors = useMemo(() => Object.fromEntries(dimensions.map((d) => [d.key, bandColor(d.score)])), [dimensions]);
   const changeBy = useMemo(() => Object.fromEntries(changes.map((c) => [c.key, c])) as Partial<Record<DimensionKey, CityChange>>, [changes]);
   // resolution steps down automatically if the frame rate can't keep up (and back up when it can)
-  const [dprMax, setDprMax] = useState(quality === "low" ? 1.5 : 2);
-  const capped = quality === "low" && !reduced;
+  const [dprMax, setDprMax] = useState(quality === "low" ? 1.25 : 1.5);
+  // Idle animation (trains, rain, drift) ticks at 30 fps; anything the person does (drag, the office
+  // fly-in, hover) asks for frames itself and runs at full speed. Halves GPU work at rest.
+  const capped = !reduced;
 
   return (
     <Canvas frameloop={active ? (reduced || capped ? "demand" : "always") : "never"} shadows={quality !== "low"} dpr={[1, dprMax]}
       camera={{ position: [0, 12, 30], fov: compact ? 42 : 30, near: 0.5, far: 400 }}
       gl={{ antialias: quality !== "low", powerPreference: quality === "low" ? "low-power" : "high-performance" }}
       onPointerMissed={() => onHover?.(null)}>
-      <PerformanceMonitor onDecline={() => setDprMax(1)} onIncline={() => setDprMax(quality === "low" ? 1.5 : 2)} flipflops={3} />
+      <PerformanceMonitor onDecline={() => setDprMax(1)} onIncline={() => setDprMax(quality === "low" ? 1.25 : 1.5)} flipflops={3} />
       {active && capped && <FrameCap fps={30} />}
       <DevStats />
       {quality !== "low" && <ShadowBaker version={`${compact}|${dimensions.map((d) => d.score).join(",")}|${score}|${level}|${office?.key ?? ""}`} />}
       <SceneContents score={score} level={level} label={label} dims={dims} layout={layout} quality={quality} compact={compact} reduced={reduced}
         colors={colors} changeBy={changeBy} changeLabel={changeLabel} readings={readings} updatedLabel={updatedLabel}
         selected={selected} hovered={hovered} onSelect={onSelect} onHover={onHover} drift={drift} onInteract={onInteract} frameOnly={frameOnly}
-        office={office} onMonitor={onMonitor} />
+        office={office} onMonitor={onMonitor} entering={entering} arriving={arriving} onOfficeShown={onOfficeShown} />
     </Canvas>
   );
 }
 
-function SceneContents({ score, level, label, dims, layout, quality, compact, reduced, colors, changeBy, changeLabel, readings, updatedLabel, selected, hovered, onSelect, onHover, drift, onInteract, frameOnly, office, onMonitor }: {
+function SceneContents({ score, level, label, dims, layout, quality, compact, reduced, colors, changeBy, changeLabel, readings, updatedLabel, selected, hovered, onSelect, onHover, drift, onInteract, frameOnly, office, onMonitor, entering, arriving, onOfficeShown }: {
   score: number; level: RegimeLevel; label: string; dims: Record<DimensionKey, number>; layout: ReturnType<typeof cityLayout>;
   quality: Quality; compact: boolean; reduced: boolean;
   colors: Record<string, string>; changeBy: Partial<Record<DimensionKey, CityChange>>; changeLabel: string | null;
   readings: Partial<Record<DimensionKey, string | null>>; updatedLabel: string | null;
   selected: CitySelection | null; hovered: CitySelection | null; onSelect?: (s: CitySelection) => void; onHover?: (s: CitySelection | null) => void;
   drift: boolean; onInteract?: () => void; frameOnly?: string[];
-  office: OfficeData | null; onMonitor?: (m: MonitorId) => void;
+  office: OfficeData | null; onMonitor?: (m: MonitorId) => void; entering: boolean; arriving: boolean;
+  onOfficeShown?: (key: string) => void;
 }) {
   const lots = useMemo(() => Object.values(layout.lots), [layout]);
   const dimLots = useMemo(() => lots.filter((l) => l.key !== "tower"), [lots]);
@@ -198,7 +204,10 @@ function SceneContents({ score, level, label, dims, layout, quality, compact, re
   useEffect(() => () => view?.rt.dispose(), [view]);   // free the previous capture
   const officeLot = office ? layout.lots[office.key] : null;
   const cityView = view && office && view.key === office.key ? view.rt.texture : null;
-  const inOffice = !!office && !!cityView;
+  // the cut happens only once the window view is captured AND the room itself has mounted
+  const [readyKey, setReadyKey] = useState<string | null>(null);
+  const inOffice = !!office && !!cityView && readyKey === office.key;
+  useEffect(() => { if (inOffice && office) onOfficeShown?.(office.key); }, [inOffice, office?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const capture = officeLot ? (() => {
     const eye = office!.key === "tower" ? regimeTowerTop(score) - 2.2 : roofTop(officeLot, score, dims) * 0.7;
     const from: [number, number, number] = [officeLot.x, eye, officeLot.z];
@@ -208,11 +217,19 @@ function SceneContents({ score, level, label, dims, layout, quality, compact, re
   const { size } = useThree();
   const tall = size.width / size.height < 1;
   const ov = tall ? OFFICE_VIEW_TALL : OFFICE_VIEW;
-  const officeShot: Shot = {
-    target: [OFFICE_ORIGIN[0] + ov.target[0], OFFICE_ORIGIN[1] + ov.target[1], OFFICE_ORIGIN[2] + ov.target[2]],
-    position: [OFFICE_ORIGIN[0] + ov.position[0], OFFICE_ORIGIN[1] + ov.position[1], OFFICE_ORIGIN[2] + ov.position[2]],
-  };
-  const goal = inOffice ? officeShot : selLot ? focusShot(selLot.x, selLot.z, lotTop(selLot, score, dims), Math.max(elevation, 0.3)) : overview;
+  const oe = tall ? OFFICE_ENTRY_TALL : OFFICE_ENTRY;
+  const at = (v: [number, number, number]): [number, number, number] => [OFFICE_ORIGIN[0] + v[0], OFFICE_ORIGIN[1] + v[1], OFFICE_ORIGIN[2] + v[2]];
+  // the office: cut (inside the fade) to the corner, then settle into the desk view, slowing to a stop
+  const officeShot: Shot = { target: at(ov.target), position: at(ov.position), ms: 2400, ease: "out", from: { target: at(oe.target), position: at(oe.position) }, id: `office:${office?.key ?? ""}` };
+  const focus = selLot ? focusShot(selLot.x, selLot.z, lotTop(selLot, score, dims), Math.max(elevation, 0.3)) : null;
+  // right up at the building's glass, at office height
+  const push = selLot ? focusShot(selLot.x, selLot.z, lotTop(selLot, score, dims), Math.max(elevation, 0.3) * 0.5, { y: roofTop(selLot, score, dims) * 0.55, dist: Math.max(selLot.w, selLot.d) / 2 + 1.7 }) : null;
+  const goal: Shot | null = inOffice ? officeShot
+    : (entering || office) && push ? { ...push, ms: 650, ease: "in" }                     // speeding into the glass (and holding there while the room loads)
+    : arriving && focus && push ? { ...focus, ms: 1100, ease: "out", from: push }          // backing out of the building
+    : focus ? { ...focus, ms: 850, ease: "inOut" }                                         // the approach
+    : overview && selected === null && !office ? { ...overview, ms: 1300, ease: "inOut" } // back to the whole city
+    : overview;
   const camDist = overview ? Math.hypot(overview.position[0] - overview.target[0], overview.position[1] - overview.target[1], overview.position[2] - overview.target[2]) : 40;
 
   const pick = (s: CitySelection) => (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); onSelect?.(s); };
@@ -273,14 +290,14 @@ function SceneContents({ score, level, label, dims, layout, quality, compact, re
       )}
       {office && (
         <Suspense fallback={null}>
-          <CityOffice data={office} cityView={cityView} onMonitor={(m) => onMonitor?.(m)} still={reduced} />
+          <CityOffice data={office} cityView={cityView} onMonitor={(m) => onMonitor?.(m)} still={reduced} onReady={() => setReadyKey(office.key)} />
         </Suspense>
       )}
       <Lens near={inOffice ? 0.05 : 0.5} fov={inOffice ? (tall ? 70 : 56) : fov} />
       <OrbitControls makeDefault enablePan={false} enableZoom={false} rotateSpeed={0.5} onStart={onInteract}
         minPolarAngle={inOffice ? 1.05 : 0.7} maxPolarAngle={inOffice ? 1.5 : 1.32}
         minAzimuthAngle={inOffice ? -0.1 : -0.8} maxAzimuthAngle={inOffice ? 0.95 : 0.8} />
-      <CameraRig goal={goal} reduced={reduced} sway={drift && !selected && !office} snapKey={inOffice ? `office:${office!.key}` : "city"} />
+      <CameraRig goal={goal} reduced={reduced} sway={drift && !selected && !office} />
       <ViewOffset panelOpen={false} />
     </>
   );
