@@ -50,6 +50,8 @@ export type MarketSignals = {
   // Preferred: GDELT raw-event conflict share vs its own last 6 months (lib/market-data/gdelt-events.ts).
   // percentile 0 = calmest day of the baseline, 100 = tensest.
   geoTension?: { share: number; percentile: number | null } | null;
+  // |SPY daily % change| the vol proxy was derived from (display only)
+  spyDailyMovePct?: number | null;
 };
 
 export type RegimeSnapshot = {
@@ -71,6 +73,27 @@ export type RegimeSnapshot = {
   };
   dataQuality: "full" | "partial" | "market-only";  // what data was available
   calculatedAt: string;
+  // The plain numbers behind the signal sentences above (null = unavailable). Read-only extra for
+  // displays (Market City chips, insight rules); scoring never reads this.
+  readings?: RegimeReadings;
+};
+
+export type RegimeReadings = {
+  yieldCurvePct: number | null;     // 10y − 2y, percentage points (FRED T10Y2Y, daily)
+  fedFundsPct: number | null;       // FRED FEDFUNDS, monthly
+  fedFundsPrevPct: number | null;
+  cpiYoyPct: number | null;         // FRED CPIAUCSL YoY, monthly
+  cpiPrevYoyPct: number | null;
+  unemploymentPct: number | null;   // FRED UNRATE, monthly
+  unemploymentPrevPct: number | null;
+  hyOasBp: number | null;           // FRED BAMLH0A0HYM2OAS, basis points, daily
+  breadthPct: number | null;        // % advancing, 0–100
+  techVsDefensivePts: number | null; // XLK daily % − XLU daily %
+  spyRangePct: number | null;       // SPY position in its 52-week range, 0–100
+  spyDailyMovePct: number | null;   // |SPY daily %| behind the Stability proxy
+  volProxy: number | null;          // the Stability input (daily move annualized ×0.7)
+  geoConflictSharePct: number | null; // % of world events that are material conflict (2h)
+  geoPercentile: number | null;     // vs the last 6 months, 0 calm … 100 tense
 };
 
 export type RegimeLabel =
@@ -513,6 +536,35 @@ export function computeRegime(macro: MacroSignals, market: MarketSignals): Regim
     },
     dataQuality,
     calculatedAt: new Date().toISOString(),
+    readings: buildReadings(macro, market),
+  };
+}
+
+function round(v: number | null | undefined, dp: number): number | null {
+  if (v == null || !Number.isFinite(v)) return null;
+  const f = 10 ** dp;
+  return Math.round(v * f) / f;
+}
+
+function buildReadings(macro: MacroSignals, market: MarketSignals): RegimeReadings {
+  const range = market.spyPrice != null && market.spy52wHigh != null && market.spy52wLow != null && market.spy52wHigh > market.spy52wLow
+    ? ((market.spyPrice - market.spy52wLow) / (market.spy52wHigh - market.spy52wLow)) * 100 : null;
+  return {
+    yieldCurvePct: round(macro.yieldCurveSpread, 2),
+    fedFundsPct: round(macro.fedFundsRate, 2),
+    fedFundsPrevPct: round(macro.fedFundsPrev, 2),
+    cpiYoyPct: round(macro.cpi, 1),
+    cpiPrevYoyPct: round(macro.cpiPrev, 1),
+    unemploymentPct: round(macro.unemployment, 1),
+    unemploymentPrevPct: round(macro.unemploymentPrev, 1),
+    hyOasBp: round(macro.creditSpread, 0),
+    breadthPct: round(market.marketBreadthRatio != null ? market.marketBreadthRatio * 100 : null, 0),
+    techVsDefensivePts: round(market.techVsDefensiveRatio, 2),
+    spyRangePct: round(range, 0),
+    spyDailyMovePct: round(market.spyDailyMovePct ?? null, 2),
+    volProxy: round(market.impliedVolProxy, 0),
+    geoConflictSharePct: round(market.geoTension ? market.geoTension.share * 100 : null, 1),
+    geoPercentile: round(market.geoTension?.percentile ?? null, 0),
   };
 }
 

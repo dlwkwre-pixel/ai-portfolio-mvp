@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { levelForScore } from "@/lib/regime/city-mapping";
 import type { RegimeSnapshot, RegimeLevel } from "@/lib/market-data/regime";
 
 type HistoryPoint = {
@@ -557,7 +558,8 @@ export default function MarketRegimeCard({ compact = false }: Props) {
             const last30 = history.slice(-30);
             const avg15 = last15.length > 0 ? Math.round(last15.reduce((s, h) => s + h.score, 0) / last15.length) : null;
             const avg30 = last30.length > 0 ? Math.round(last30.reduce((s, h) => s + h.score, 0) / last30.length) : null;
-            const scoreColor = (s: number) => s >= 65 ? "#00d395" : s >= 45 ? "#f59e0b" : "#f87171";
+            // overall scores follow the regime-level cutoffs (72/57/42/27), not the 65/45 dimension bands
+            const scoreColor = (s: number) => LEVEL_CONFIG[levelForScore(s)].color;
             return (
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "8px" }}>
                 <p style={{ fontSize: "10px", color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.06em", margin: 0 }}>
