@@ -129,7 +129,11 @@ export async function rebuildLinkedPortfolioHistory(
   const oneYearAgo = new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10);
   let startDate = startDatePref
     || (earliestActivity && earliestActivity > oneYearAgo ? earliestActivity : oneYearAgo);
-  if (startDate >= today) startDate = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+  // A history that starts today (a brand-new account, or the user's start date is today) is
+  // just today's value. Never invent earlier days: that used to push the start back 30 days
+  // and carry today's balance across them, so a deposit made today showed up a month early.
+  const startsToday = startDate >= today;
+  if (startsToday) startDate = today;
 
   const recon = await reconstructValueSeries(positions, activities, includeCash, currentValue, startDate, today, benchSymbol);
 
@@ -168,7 +172,7 @@ export async function rebuildLinkedPortfolioHistory(
   }
 
   // Value chart.
-  const useRecon = recon.coverage >= 0.7 && recon.series.length >= 2;
+  const useRecon = !startsToday && recon.coverage >= 0.7 && recon.series.length >= 2;
   let series: Array<{ date: string; value: number }>;
   if (useRecon) {
     // Reconstruction fully defines the line → clean slate so no stale rows survive.
@@ -186,7 +190,7 @@ export async function rebuildLinkedPortfolioHistory(
     const baseVal = rp != null
       ? Math.round((currentValue / (1 + rp / 100)) * 100) / 100
       : (positionsCost > 0 ? Math.round(positionsCost * 100) / 100 : currentValue);
-    series = [{ date: startDate, value: baseVal }, { date: today, value: currentValue }];
+    series = startsToday ? [{ date: today, value: currentValue }] : [{ date: startDate, value: baseVal }, { date: today, value: currentValue }];
   }
   const rows = series.map((pt) => ({
     portfolio_id: portfolioId, total_value: Math.round(pt.value * 100) / 100, cash_balance: 0,
