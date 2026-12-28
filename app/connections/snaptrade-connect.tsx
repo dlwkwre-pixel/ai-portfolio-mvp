@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import type { ConnectionStatus } from "@/lib/connections/snaptrade";
 import { createPortfolio } from "@/app/portfolios/actions";
 
-type Account = { id: string; label: string };
+type Account = { id: string; label: string; mask?: string | null; balance?: number | null };
 type Portfolio = { id: string; name: string };
 type PreviewPos = {
   ticker: string; name: string | null; shares: number; value: number; avgCost: number | null;
@@ -237,7 +237,20 @@ export default function SnaptradeConnect({ status }: { status: ConnectionStatus 
             const synced = importedIds.has(a.id) || !!links[a.id];
             return (
               <div key={a.id} style={{ display: "flex", alignItems: "center", gap: "10px", padding: "9px 11px", borderRadius: "9px", background: "var(--bg-base)", border: `1px solid ${synced ? "rgba(0,211,149,0.25)" : "var(--border-subtle)"}` }}>
-                <span title={a.label} style={{ flex: 1, minWidth: 0, fontSize: "12.5px", color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", cursor: "default" }}>{a.label}</span>
+                <span title={a.label} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", cursor: "default" }}>
+                  <span style={{ fontSize: "12.5px", color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {a.label}{a.mask ? <span style={{ fontFamily: "var(--font-mono)", color: "var(--text-secondary)" }}>{` ··${a.mask}`}</span> : null}
+                  </span>
+                  {/* value + where it imports to, so same-named accounts are easy to tell apart */}
+                  <span style={{ fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {a.balance != null ? <span style={{ fontFamily: "var(--font-mono)" }}>{`$${a.balance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</span> : null}
+                    {(() => {
+                      const pid = links[a.id];
+                      const name = pid ? portfolios.find((p) => p.id === pid)?.name : null;
+                      return name ? `${a.balance != null ? " · " : ""}imports to ${name}` : null;
+                    })()}
+                  </span>
+                </span>
                 {synced && (
                   <span style={{ flexShrink: 0, fontSize: "10px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: "var(--green)", background: "rgba(0,211,149,0.1)", border: "1px solid rgba(0,211,149,0.3)", borderRadius: "6px", padding: "2px 7px" }}>✓ Synced</span>
                 )}

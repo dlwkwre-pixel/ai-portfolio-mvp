@@ -68,7 +68,7 @@ export async function getBrokerageRow(userId: string): Promise<BrokerageConnecti
   }
 }
 
-export type SnapAccount = { id: string; label: string };
+export type SnapAccount = { id: string; label: string; mask?: string | null; balance?: number | null };
 export type BrokeragePosition = {
   ticker: string; name: string | null; shares: number; avgCost: number | null; price: number | null; value: number; assetType: string;
 };
@@ -86,7 +86,7 @@ export async function fetchAccounts(
 ): Promise<SnapAccount[]> {
   const res = await st.accountInformation.listUserAccounts(creds);
   return (res.data ?? []).map((a) => {
-    const acc = a as { id?: string; name?: string; institution_name?: string; number?: string };
+    const acc = a as { id?: string; name?: string; institution_name?: string; number?: string; balance?: { total?: { amount?: number | null } | null } | null };
     const name = (acc.name ?? "").trim();
     const inst = (acc.institution_name ?? "").trim();
     // Avoid "Robinhood · Robinhood Individual" — if the account name already leads with
@@ -94,7 +94,10 @@ export async function fetchAccounts(
     const label = name && inst && name.toLowerCase().startsWith(inst.toLowerCase())
       ? name
       : [inst, name].filter(Boolean).join(" · ") || name || acc.number || "Account";
-    return { id: acc.id ?? "", label };
+    // last 4 of the account number and the total value tell same-named accounts apart
+    const digits = (acc.number ?? "").replace(/[^0-9A-Za-z]/g, "");
+    const total = acc.balance?.total?.amount;
+    return { id: acc.id ?? "", label, mask: digits.length >= 4 ? digits.slice(-4) : null, balance: typeof total === "number" && Number.isFinite(total) ? total : null };
   }).filter((a) => a.id);
 }
 
