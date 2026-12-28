@@ -65,7 +65,7 @@ export default function FundamentalRulesPanel({ card }: { card: StrategyCard }) 
     return (
       <button type="button" onClick={() => setOpen(true)}
         style={{ display: "flex", alignItems: "center", gap: "6px", padding: "7px 14px", minHeight: "36px", borderRadius: "var(--radius-xl)", border: "1px solid rgba(14,165,160,0.22)", background: "rgba(14,165,160,0.06)", color: "var(--brand-blue)", fontFamily: "var(--font-body)", fontSize: "var(--text-xs)", fontWeight: 600, cursor: "pointer" }}>
-        {saved ? `Fundamental rules · ${saved.rules.filter((r) => r.enabled).length} on${saved.preset === "lynch_growth" ? " (Lynch growth)" : ""}` : "Add fundamental rules"}
+        {saved ? `Fundamental rules · ${saved.rules.filter((r) => r.enabled).length} on${saved.preset !== "custom" ? ` (${PRESETS[saved.preset].name})` : ""}` : "Add fundamental rules"}
       </button>
     );
   }
@@ -96,7 +96,7 @@ export default function FundamentalRulesPanel({ card }: { card: StrategyCard }) 
         <>
           {draft.rules.map((r) => {
             const info = RULE_INFO[r.key];
-            const unit = info.unit === "%" || info.unit === "share" ? "%" : info.unit === "x" ? "×" : "";
+            const unit = info.unit === "%" || info.unit === "share" ? "%" : info.unit === "x" ? "×" : info.suffix ?? "";
             return (
               <div key={r.key} style={{ display: "flex", alignItems: "flex-start", gap: "10px", padding: "8px 0", borderTop: "1px solid var(--border-subtle)", opacity: r.enabled ? 1 : 0.55 }}>
                 <input type="checkbox" checked={r.enabled} onChange={(e) => update(r.key, { enabled: e.target.checked })} aria-label={`Use ${info.label}`}
@@ -108,7 +108,7 @@ export default function FundamentalRulesPanel({ card }: { card: StrategyCard }) 
                     <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "6px", flexWrap: "wrap", fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontFamily: "var(--font-body)" }}>
                       {info.params.map((p, i) => (
                         <label key={p} style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-                          {i > 0 ? "to" : info.unit === "share" ? "at least" : p === "min" ? "from" : "under"}
+                          {i > 0 ? "to" : info.unit === "share" || (p === "min" && info.params.length === 1) ? "at least" : p === "min" ? "from" : "under"}
                           <input inputMode="decimal" disabled={!r.enabled} value={val(r, p)} onChange={(e) => setInputs((x) => ({ ...x, [`${r.key}.${p}`]: e.target.value }))} style={field} />
                           {unit}
                         </label>
@@ -124,7 +124,7 @@ export default function FundamentalRulesPanel({ card }: { card: StrategyCard }) 
             <Button variant="primary" disabled={pending} onClick={() => save(draft)}>{pending ? "Saving…" : "Save rules"}</Button>
             {saved && <Button variant="ghost" disabled={pending} onClick={() => save(null)}>Remove rules</Button>}
             {!saved && <Button variant="ghost" onClick={() => setDraft(null)}>Back</Button>}
-            {draft.preset !== "lynch_growth" && <Button variant="ghost" onClick={() => { setDraft(presetRuleSet("lynch_growth")); setInputs({}); }}>Reset to Lynch growth</Button>}
+            <Button variant="ghost" onClick={() => { setDraft(null); setInputs({}); }}>Choose a different preset</Button>
           </div>
         </>
       )}

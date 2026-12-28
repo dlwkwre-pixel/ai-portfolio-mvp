@@ -32,7 +32,67 @@ export type FundamentalMetrics = {
   netMarginTrend: Trend | null;   // rolling TTM net margin over the last ~2 years
   operatingMarginTrend: Trend | null;
   financial: boolean;
+  quality: Quality;
 };
+
+// Piotroski F-Score, Altman Z, ROIC and cash-flow consistency, from the annual statements.
+export type Quality = {
+  piotroski: { score: number; of: number; checks: { label: string; ok: boolean }[] } | null;
+  altmanZ: number | null;
+  altmanParts: { base: number; totalLiabilities: number } | null;   // Z without the market-value term (repriced live)
+  roicAvg: number | null;        // average return on invested capital, up to 5 fiscal years
+  roicYears: number;
+  fcfPositiveYears: number;      // of the last (up to) 5 fiscal years
+  fcfYears: number;
+};
+
+function quality(f: CompanyFundamentals, price: number | null, shares: number | null): Quality {
+  const a = f.annual;
+  const a0 = a.at(-1), a1 = a.at(-2);
+  // ── Piotroski: 9 yes/no checks, latest year vs the year before ──
+  let piotroski: Quality["piotroski"] = null;
+  if (a0 && a1) {
+    const ratio = (x: number | null | undefined, y: number | null | undefined) => (x != null && y != null && y !== 0 ? x / y : null);
+    const roa0 = ratio(a0.netIncome, a0.totalAssets), roa1 = ratio(a1.netIncome, a1.totalAssets);
+    const lev0 = ratio(a0.totalDebt, a0.totalAssets), lev1 = ratio(a1.totalDebt, a1.totalAssets);
+    const cr0 = ratio(a0.currentAssets, a0.currentLiabilities), cr1 = ratio(a1.currentAssets, a1.currentLiabilities);
+    const gm0 = ratio(a0.grossProfit, a0.revenue), gm1 = ratio(a1.grossProfit, a1.revenue);
+    const at0 = ratio(a0.revenue, a0.totalAssets), at1 = ratio(a1.revenue, a1.totalAssets);
+    const raw: { label: string; ok: boolean | null }[] = [
+      { label: "Profitable (return on assets above 0)", ok: roa0 != null ? roa0 > 0 : null },
+      { label: "Cash from operations above 0", ok: a0.cfo != null ? a0.cfo > 0 : null },
+      { label: "Return on assets improved", ok: roa0 != null && roa1 != null ? roa0 > roa1 : null },
+      { label: "Cash flow above net income (quality earnings)", ok: a0.cfo != null && a0.netIncome != null ? a0.cfo > a0.netIncome : null },
+      { label: "Less debt relative to assets", ok: lev0 != null && lev1 != null ? lev0 <= lev1 : null },
+      { label: "Current ratio improved", ok: cr0 != null && cr1 != null ? cr0 > cr1 : null },
+      { label: "No new shares issued", ok: a0.dilutedShares && a1.dilutedShares ? a0.dilutedShares <= a1.dilutedShares * 1.01 : null },
+      { label: "Gross margin improved", ok: gm0 != null && gm1 != null ? gm0 > gm1 : null },
+      { label: "Asset turnover improved", ok: at0 != null && at1 != null ? at0 > at1 : null },
+    ];
+    const checks = raw.filter((c): c is { label: string; ok: boolean } => c.ok != null);
+    if (checks.length >= 7) piotroski = { score: checks.filter((c) => c.ok).length, of: checks.length, checks };
+  }
+  // ── Altman Z (manufacturing formula; not meaningful for banks and insurers) ──
+  let altmanParts: Quality["altmanParts"] = null, altmanZ: number | null = null;
+  const bs = [...f.quarterly].reverse().find((p) => p.totalAssets && p.totalLiabilities) ?? (a0?.totalAssets ? a0 : null);
+  if (!f.financial && bs && a0 && bs.totalAssets && bs.totalLiabilities && bs.currentAssets != null && bs.currentLiabilities != null && bs.retainedEarnings != null && a0.operatingIncome != null && a0.revenue != null) {
+    const ta = bs.totalAssets;
+    const base = 1.2 * (bs.currentAssets - bs.currentLiabilities) / ta + 1.4 * bs.retainedEarnings / ta + 3.3 * a0.operatingIncome / ta + 1.0 * a0.revenue / ta;
+    altmanParts = { base, totalLiabilities: bs.totalLiabilities };
+    if (price != null && shares) altmanZ = base + 0.6 * (price * shares) / bs.totalLiabilities;
+  }
+  // ── ROIC: after-tax operating profit ÷ (debt + equity), each fiscal year ──
+  const last5 = a.slice(-5);
+  const roics = f.financial ? [] : last5
+    .map((p) => (p.operatingIncome != null && p.equity != null && p.totalDebt != null && p.equity + p.totalDebt > 0 ? (p.operatingIncome * 0.79) / (p.equity + p.totalDebt) : null))
+    .filter((x): x is number => x != null);
+  const fcfs = last5.map((p) => p.fcf).filter((x): x is number => x != null);
+  return {
+    piotroski, altmanZ, altmanParts,
+    roicAvg: roics.length >= 3 ? roics.reduce((x, y) => x + y, 0) / roics.length : null, roicYears: roics.length,
+    fcfPositiveYears: fcfs.filter((x) => x > 0).length, fcfYears: fcfs.length,
+  };
+}
 
 const DAY = 86_400_000;
 const span = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / DAY;
@@ -135,6 +195,7 @@ export function computeMetrics(f: CompanyFundamentals, price: number | null): Fu
     grossMargin: f.financial ? null : margin("grossProfit"), operatingMargin: margin("operatingIncome"), netMargin: margin("netIncome"),
     netMarginTrend: rolling("netIncome"), operatingMarginTrend: rolling("operatingIncome"),
     financial: f.financial,
+    quality: quality(f, price, shares),
   };
 }
 
@@ -142,5 +203,7 @@ export function computeMetrics(f: CompanyFundamentals, price: number | null): Fu
 export function withPrice(m: FundamentalMetrics, price: number | null): FundamentalMetrics {
   const pe = price != null && price > 0 && m.ttm.eps != null && m.ttm.eps > 0 ? price / m.ttm.eps : null;
   const peg = pe != null && m.growthForPeg && m.growthForPeg.value > 0 ? pe / (m.growthForPeg.value * 100) : null;
-  return { ...m, price, pe, peg, marketCap: price != null && m.shares ? price * m.shares : null };
+  const q = m.quality;
+  const altmanZ = q?.altmanParts && price != null && m.shares ? q.altmanParts.base + 0.6 * (price * m.shares) / q.altmanParts.totalLiabilities : null;
+  return { ...m, price, pe, peg, marketCap: price != null && m.shares ? price * m.shares : null, quality: q ? { ...q, altmanZ } : q };
 }

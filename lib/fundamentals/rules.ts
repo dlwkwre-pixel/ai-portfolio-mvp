@@ -10,22 +10,50 @@ export type RuleKey =
   | "debt_equity_max"         // borrowings ÷ equity below a ceiling (Lynch: under ⅓)
   | "revenue_backs_earnings"  // revenue growing at least this share of EPS growth
   | "fcf_positive_growing"    // free cash flow positive and rising
-  | "margins_stable";         // net margin not falling, and not swinging around
+  | "margins_stable"          // net margin not falling, and not swinging around
+  | "piotroski_min"           // Piotroski F-Score at least (of 9)
+  | "altman_z_min"            // Altman Z-Score at least (3 = safe zone)
+  | "roic_min"                // average return on invested capital at least
+  | "fcf_positive_years";     // free cash flow positive in at least N of the last 5 years
 
 export type FundamentalRule = { key: RuleKey; enabled: boolean; min?: number; max?: number };
 export type FundamentalRuleSet = { preset: PresetId | "custom"; rules: FundamentalRule[] };
-export type PresetId = "lynch_growth";
+export type PresetId = "lynch_growth" | "piotroski" | "quality_compounder" | "altman_safe";
 
-export const RULE_INFO: Record<RuleKey, { label: string; why: string; params: ("min" | "max")[]; unit: "x" | "%" | "share" | "none" }> = {
+export const RULE_INFO: Record<RuleKey, { label: string; why: string; params: ("min" | "max")[]; unit: "x" | "%" | "share" | "none" | "count"; suffix?: string }> = {
   peg_max: { label: "PEG below", why: "Price relative to growth: under 1 means you aren't overpaying for it.", params: ["max"], unit: "x" },
   eps_growth_range: { label: "EPS growth per year", why: "Fast enough to matter, not so fast it can't last.", params: ["min", "max"], unit: "%" },
   debt_equity_max: { label: "Debt / equity below", why: "Little borrowing: the company can survive a bad stretch.", params: ["max"], unit: "x" },
   revenue_backs_earnings: { label: "Revenue backs earnings", why: "Profit growth comes from selling more, not only cost cuts or buybacks.", params: ["min"], unit: "share" },
   fcf_positive_growing: { label: "Free cash flow positive and growing", why: "Real cash, not just accounting profit, and more of it each year.", params: [], unit: "none" },
   margins_stable: { label: "Profit margins steady or improving", why: "Pricing power holds up; margins aren't eroding.", params: [], unit: "none" },
+  piotroski_min: { label: "Piotroski F-Score at least", why: "Nine yes/no tests of profitability, debt, liquidity, dilution and efficiency, this year vs last.", params: ["min"], unit: "count", suffix: "of 9" },
+  altman_z_min: { label: "Altman Z-Score at least", why: "Bankruptcy risk from the balance sheet: 3+ is the safe zone, under 1.8 is distress.", params: ["min"], unit: "count" },
+  roic_min: { label: "Return on invested capital at least", why: "Profit earned on every dollar of debt and equity, averaged over 5 years: the mark of a durable business.", params: ["min"], unit: "%" },
+  fcf_positive_years: { label: "Free cash flow positive", why: "Cash left over after investment, year after year.", params: ["min"], unit: "count", suffix: "of last 5 yrs" },
 };
 
 export const PRESETS: Record<PresetId, { name: string; blurb: string; rules: FundamentalRule[] }> = {
+  piotroski: {
+    name: "Piotroski F-Score",
+    blurb: "Joseph Piotroski's nine accounting tests of a company getting stronger: profitable, cash-generative, less debt, better liquidity, no dilution, improving margins and efficiency. 7 or more of 9 is strong.",
+    rules: [{ key: "piotroski_min", enabled: true, min: 7 }],
+  },
+  quality_compounder: {
+    name: "Quality compounder",
+    blurb: "Businesses that earn high returns on their capital year after year: ROIC of 15%+ on average, free cash flow every year, steady margins and modest debt.",
+    rules: [
+      { key: "roic_min", enabled: true, min: 0.15 },
+      { key: "fcf_positive_years", enabled: true, min: 5 },
+      { key: "margins_stable", enabled: true },
+      { key: "debt_equity_max", enabled: true, max: 1 },
+    ],
+  },
+  altman_safe: {
+    name: "Altman safe zone",
+    blurb: "Edward Altman's bankruptcy-risk score: a Z of 3 or more means a financially safe balance sheet. A good safety check alongside any growth strategy.",
+    rules: [{ key: "altman_z_min", enabled: true, min: 3 }],
+  },
   lynch_growth: {
     name: "Lynch growth",
     blurb: "Peter Lynch's three rules (PEG under 1, 20–50% EPS growth, debt under ⅓ of equity) plus three quality checks: revenue backing the growth, growing free cash flow, steady margins.",
@@ -117,6 +145,44 @@ export function evaluateRules(m: FundamentalMetrics, set: FundamentalRuleSet): R
           swingy ? "Margins swing a lot from quarter to quarter." : t.change < -0.01 ? "Margins slipping over the last 2 years." : undefined);
         break;
       }
+      case "piotroski_min": {
+        const min = r.min ?? 7;
+        const pz = m.quality?.piotroski;
+        const target = `${min}+ of 9`;
+        if (!pz) { res("na", "—", target); break; }
+        const scaled = (pz.score / pz.of) * 9;   // a test that couldn't be computed doesn't count against it
+        const missed = pz.checks.filter((c) => !c.ok).map((c) => c.label.toLowerCase());
+        res(scaled >= min ? "pass" : scaled >= min - 1 ? "near" : "fail", `${pz.score} of ${pz.of}`, target, missed.length ? `Missed: ${missed.join("; ")}.` : undefined);
+        break;
+      }
+      case "altman_z_min": {
+        const min = r.min ?? 3;
+        const target = `${min}+`;
+        if (m.financial) { res("na", "n/a", target, "The Z-Score isn't built for banks and insurers."); break; }
+        const z = m.quality?.altmanZ;
+        if (z == null) { res("na", "—", target); break; }
+        res(z >= min ? "pass" : z >= min * (1 - NEAR) ? "near" : "fail", z.toFixed(2), target, z < 1.8 ? "In the distress zone (under 1.8)." : z < 3 ? "In the grey zone (1.8 to 3)." : undefined);
+        break;
+      }
+      case "roic_min": {
+        const min = r.min ?? 0.15;
+        const target = `${pct(min)}+`;
+        if (m.financial) { res("na", "n/a", target, "ROIC isn't meaningful for banks and insurers."); break; }
+        const v = m.quality?.roicAvg;
+        if (v == null) { res("na", "—", target); break; }
+        res(v >= min ? "pass" : v >= min * (1 - NEAR) ? "near" : "fail", `${pct(v)} avg`, target, `Averaged over ${m.quality.roicYears} years.`);
+        break;
+      }
+      case "fcf_positive_years": {
+        const min = r.min ?? 5;
+        const q = m.quality;
+        const target = `${min} of last 5 yrs`;
+        if (m.financial) { res("na", "n/a", target, "A bank's cash flow swings with deposits and loans."); break; }
+        if (!q || q.fcfYears < 3) { res("na", "—", target); break; }
+        const need = Math.min(min, q.fcfYears);
+        res(q.fcfPositiveYears >= need ? "pass" : q.fcfPositiveYears >= need - 1 ? "near" : "fail", `${q.fcfPositiveYears} of ${q.fcfYears}`, target);
+        break;
+      }
     }
   }
   const applicable = results.filter((x) => x.status !== "na").length;
@@ -144,9 +210,9 @@ export function parseRuleSet(raw: unknown): FundamentalRuleSet | null {
     if (!r || typeof r !== "object") continue;
     const x = r as Record<string, unknown>;
     if (typeof x.key !== "string" || !(x.key in RULE_INFO)) continue;
-    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= -10 && v <= 100 ? v : undefined);
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= -10 && v <= 100 ? v : undefined);   // (F-Score 0–9, Z up to ~100)
     rules.push({ key: x.key as RuleKey, enabled: x.enabled !== false, min: num(x.min), max: num(x.max) });
   }
   if (rules.length === 0) return null;
-  return { preset: o.preset === "lynch_growth" ? "lynch_growth" : "custom", rules };
+  return { preset: typeof o.preset === "string" && o.preset in PRESETS ? (o.preset as PresetId) : "custom", rules };
 }

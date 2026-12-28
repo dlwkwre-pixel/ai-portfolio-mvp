@@ -52,7 +52,7 @@ export default function FundamentalBacktest({ setId, label }: { setId: string; l
         {`Since ${new Date(data.start).getFullYear()}: ${pct(s.rules.cagr)}/yr vs SPY ${pct(s.spy.cagr)}/yr`}
       </div>
       <div style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", margin: "2px 0 8px" }}>
-        {`${beat >= 0 ? "Ahead of" : "Behind"} the S&P 500 by ${Math.abs(beat * 100).toFixed(1)} points a year. Held ${data.avgHeld.toFixed(1)} stocks on average${data.quartersInCash ? `, in cash ${data.quartersInCash} of ${data.quarters.length} quarters (nothing passed)` : ""}.`}
+        {`${beat >= 0 ? "Ahead of" : "Behind"} the S&P 500 by ${Math.abs(beat * 100).toFixed(1)} points a year. Held ${data.avgHeld.toFixed(1)} stocks on average${data.quartersInCash ? `; in ${data.quartersInCash} of ${data.quarters.length} quarters nothing passed, so the money sat in the S&P 500` : ""}.`}
       </div>
       <div style={{ height: "190px" }}>
         <ResponsiveContainer width="100%" height="100%">
@@ -94,13 +94,13 @@ export default function FundamentalBacktest({ setId, label }: { setId: string; l
           {[...data.quarters].reverse().map((q) => (
             <div key={q.date} style={{ display: "grid", gridTemplateColumns: "64px minmax(0, 1fr)", gap: "8px", padding: "4px 0", borderTop: "1px solid var(--border-subtle)", fontSize: "var(--text-xs)", fontFamily: "var(--font-mono)" }}>
               <span style={{ color: "var(--text-tertiary)" }}>{q.date.slice(0, 7)}</span>
-              <span style={{ color: q.held.length ? "var(--text-primary)" : "var(--text-tertiary)" }}>{q.held.length ? q.held.join(", ") : "cash (nothing passed)"}</span>
+              <span style={{ color: q.held.length ? "var(--text-primary)" : "var(--text-tertiary)" }}>{q.held.length ? q.held.join(", ") : "S&P 500 (nothing passed)"}</span>
             </div>
           ))}
         </div>
       )}
       <p style={{ margin: "8px 0 0", fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", lineHeight: 1.5 }}>
-        {`Each quarter uses only filings public by that day, buys passing stocks in equal amounts, and pays 0.1% on what changes. Returns are price-only for every line (no dividends), so they compare like for like; quarters with nothing passing sit in cash at 0%. Tested on ${data.covered} of today's well-known large caps: companies that failed or shrank since 2018 aren't in the list (survivorship bias), and restated numbers appear restated. Past results don't promise future ones.`}
+        {`Each quarter uses only filings public by that day, buys passing stocks in equal amounts, and pays 0.1% on what changes. Returns are price-only for every line (no dividends), so they compare like for like; quarters with nothing passing hold the S&P 500. Tested on ${data.covered} stocks (today's S&P 500 and Nasdaq-100): companies that failed or shrank since 2018 aren't in the list (survivorship bias), and restated numbers appear restated. Past results don't promise future ones.`}
       </p>
     </div>
   );

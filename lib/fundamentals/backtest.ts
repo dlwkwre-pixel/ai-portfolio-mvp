@@ -1,8 +1,20 @@
 import { kvGet, kvSet } from "@/lib/kv";
 import { BACKTEST_UNIVERSE } from "@/lib/backtest/universe";
-import { getCompanyFundamentals, type CompanyFundamentals, type StatementPeriod } from "./sec";
+import { getCompanyFundamentals, isOutdated, type CompanyFundamentals, type StatementPeriod } from "./sec";
 import { computeMetrics } from "./metrics";
 import { evaluateRules, type FundamentalRuleSet } from "./rules";
+import { getUniverse } from "./screen-store";
+
+// The stocks tested: today's S&P 500 + Nasdaq-100 (from the screener's universe) plus the older
+// fixed backtest list. Still today's survivors, which the results say.
+async function backtestTickers(): Promise<string[]> {
+  const set = new Set<string>(BACKTEST_UNIVERSE);
+  try {
+    const u = await getUniverse(7 * DAY);
+    for (const r of Object.values(u.rows)) if (r.sp500 || r.ndx) set.add(r.ticker);
+  } catch { /* the fixed list alone */ }
+  return [...set].sort();
+}
 
 // Would these fundamental rules have worked? Every quarter since 2018, check each stock using
 // only the filings it had published by that day (point-in-time: a 10-K filed in February can't
@@ -109,14 +121,14 @@ function lineStats(values: number[], years: number): BacktestLine {
 export async function runFundamentalBacktest(rules: FundamentalRuleSet, opts: { fetchBudgetMs?: number } = {}): Promise<BacktestResult | null> {
   const started = Date.now();
   const budget = opts.fetchBudgetMs ?? 0;
-  const tickers = [...BACKTEST_UNIVERSE];
+  const tickers = await backtestTickers();
   const canFetch = () => Date.now() - started < budget;
 
   const spy = await getMonthlyCloses("SPY", { cacheOnly: !canFetch() });
   if (!spy) return null;
   const data = new Map<string, { f: CompanyFundamentals; px: Record<string, number> }>();
-  for (let i = 0; i < tickers.length; i += 4) {
-    const batch = tickers.slice(i, i + 4);
+  for (let i = 0; i < tickers.length; i += 12) {
+    const batch = tickers.slice(i, i + 12);
     await Promise.all(batch.map(async (t) => {
       const [f, px] = await Promise.all([
         getCompanyFundamentals(t, { depth: "full", maxAgeMs: 30 * DAY, cacheOnly: !canFetch() }),
@@ -161,11 +173,15 @@ export async function runFundamentalBacktest(rules: FundamentalRuleSet, opts: { 
       return changed / Math.max(1, Math.max(prev.size, next.length));
     };
     const both = [...passes, ...close];
-    vRules *= (1 + ret(passes)) * (1 - COST_PER_TRADE * turnover(prevRules, passes));
-    vClose *= (1 + ret(both)) * (1 - COST_PER_TRADE * turnover(prevClose, both));
+    // a quarter with nothing passing keeps the money in the S&P 500 (what an investor would do)
+    const sp0 = priceAt(spy, ym), sp1 = endPrice(spy, i);
+    const idle = sp0 && sp1 ? sp1 / sp0 - 1 : 0;
+    vRules *= (1 + (passes.length ? ret(passes) : idle)) * (1 - COST_PER_TRADE * turnover(prevRules, passes));
+    vClose *= (1 + (both.length ? ret(both) : idle)) * (1 - COST_PER_TRADE * turnover(prevClose, both));
     vUni *= 1 + ret(tradable);
     const s0 = priceAt(spy, ym), s1 = endPrice(spy, i);
-    if (s0 && s1) vSpy *= s1 / s0;
+    const spyRet = s0 && s1 ? s1 / s0 - 1 : 0;
+    vSpy *= 1 + spyRet;
     prevRules = new Set(passes); prevClose = new Set(both);
     heldSum += passes.length;
     if (passes.length === 0) cashQuarters++;
@@ -189,12 +205,12 @@ export async function runFundamentalBacktest(rules: FundamentalRuleSet, opts: { 
 export async function refreshBacktestData(budgetMs: number): Promise<{ refreshed: number }> {
   const started = Date.now();
   let refreshed = 0;
-  for (const t of ["SPY", ...BACKTEST_UNIVERSE]) {
+  for (const t of ["SPY", ...(await backtestTickers())]) {
     if (Date.now() - started > budgetMs) break;
     const px = await kvGet<MonthCloses>(`pxm:v2:${t}`);
     const fund = t === "SPY" ? null : await kvGet<CompanyFundamentals>(`fundfull:v1:${t}`);
     const pxStale = !px || Date.now() - Date.parse(px.at) > 7 * DAY;
-    const fStale = t !== "SPY" && (!fund || Date.now() - Date.parse(fund.fetchedAt) > 30 * DAY);
+    const fStale = t !== "SPY" && (!fund || isOutdated(fund) || Date.now() - Date.parse(fund.fetchedAt) > 30 * DAY);
     if (!pxStale && !fStale) continue;
     if (pxStale) await getMonthlyCloses(t);
     if (fStale) await getCompanyFundamentals(t, { depth: "full", maxAgeMs: 30 * DAY });

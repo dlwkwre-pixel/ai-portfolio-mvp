@@ -157,6 +157,14 @@ export default function FinancialStatements({ ticker, price }: { ticker: string;
               hint={m.financial ? "Not meaningful for banks and insurers" : "Borrowings ÷ shareholders' equity"} />
             <Stat label="Free cash flow" value={money(m.ttm.fcf)} tone={m.fcfPositive == null ? undefined : m.fcfPositive ? "up" : "down"}
               hint={m.fcfGrowing == null ? "Last 12 months" : m.fcfGrowing ? "Last 12 months · growing" : "Last 12 months · not growing"} />
+            <Stat label="F-Score" value={m.quality?.piotroski ? `${m.quality.piotroski.score} / ${m.quality.piotroski.of}` : "—"}
+              tone={m.quality?.piotroski ? (m.quality.piotroski.score / m.quality.piotroski.of >= 7 / 9 ? "up" : m.quality.piotroski.score / m.quality.piotroski.of <= 3 / 9 ? "down" : undefined) : undefined}
+              hint="Piotroski: 9 tests of getting stronger" />
+            <Stat label="Altman Z" value={m.financial ? "n/a" : m.quality?.altmanZ != null ? m.quality.altmanZ.toFixed(2) : "—"}
+              tone={m.quality?.altmanZ == null ? undefined : m.quality.altmanZ >= 3 ? "up" : m.quality.altmanZ < 1.8 ? "down" : "warn"}
+              hint={m.financial ? "Not built for banks and insurers" : "Bankruptcy risk: 3+ safe, under 1.8 distress"} />
+            <Stat label="ROIC" value={m.quality?.roicAvg != null ? pct(m.quality.roicAvg) : "—"} tone={m.quality?.roicAvg == null ? undefined : m.quality.roicAvg >= 0.15 ? "up" : m.quality.roicAvg < 0.05 ? "down" : undefined}
+              hint={m.quality?.roicAvg != null ? `Return on capital, ${m.quality.roicYears}-yr average` : "Return on invested capital"} />
             <Stat label="Net margin" value={pct(m.netMargin)} tone={m.netMarginTrend == null ? undefined : m.netMarginTrend.change >= 0 ? "up" : "down"}
               hint={m.netMarginTrend ? `${m.netMarginTrend.change >= 0 ? "Up" : "Down"} ${pct(Math.abs(m.netMarginTrend.change))} over 2 yrs` : "Last 12 months"} />
           </div>

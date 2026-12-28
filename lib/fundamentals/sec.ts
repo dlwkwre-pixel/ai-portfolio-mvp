@@ -37,6 +37,9 @@ export type StatementPeriod = {
   equity: number | null;
   cash: number | null;
   totalDebt: number | null; // borrowings (not leases or payables)
+  currentAssets?: number | null;
+  currentLiabilities?: number | null;
+  retainedEarnings?: number | null;
 };
 
 export type CompanyFundamentals = {
@@ -197,6 +200,9 @@ export function normalizeFacts(ticker: string, cik: number, name: string, facts:
   const assets = instants(facts, ["Assets"]);
   const liabilities = instants(facts, ["Liabilities"]);
   const equity = instants(facts, ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"]);
+  const curAssets = instants(facts, ["AssetsCurrent"]);
+  const curLiab = instants(facts, ["LiabilitiesCurrent"]);
+  const retained = instants(facts, ["RetainedEarningsAccumulatedDeficit"]);
   const cash = instants(facts, ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", "Cash"]);
   const ltNoncurrent = instants(facts, ["LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations"]);
   const ltCurrent = instants(facts, ["LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent", "DebtCurrent"]);
@@ -232,7 +238,8 @@ export function normalizeFacts(ticker: string, cik: number, name: string, facts:
       revenue: r?.val ?? null, grossProfit: g, operatingIncome: pick(opInc)?.val ?? null, netIncome: ni?.val ?? null,
       epsDiluted: e, dilutedShares: sh,
       cfo: c, capex: x != null ? Math.abs(x) : null, fcf: c != null ? c - Math.abs(x ?? 0) : null,
-      totalAssets: at(assets, end), totalLiabilities: at(liabilities, end), equity: at(equity, end), cash: at(cash, end), totalDebt: debtAt(end),
+      totalAssets: at(assets, end), totalLiabilities: at(liabilities, end),
+      currentAssets: at(curAssets, end), currentLiabilities: at(curLiab, end), retainedEarnings: at(retained, end), equity: at(equity, end), cash: at(cash, end), totalDebt: debtAt(end),
     };
   };
 
@@ -285,13 +292,19 @@ function splitAdjust(periods: StatementPeriod[]): void {
 
 // ── fetch (cached) ───────────────────────────────────────────────────────────
 
+// Cached before current assets / retained earnings were read (needed for Piotroski and Altman).
+export function isOutdated(f: CompanyFundamentals): boolean {
+  const last = f.annual.at(-1);
+  return !!last && last.currentAssets === undefined;
+}
+
 export async function getCompanyFundamentals(ticker: string, opts: { maxAgeMs?: number; depth?: "recent" | "full"; cacheOnly?: boolean } = {}): Promise<CompanyFundamentals | null> {
   const depth = opts.depth ?? "recent";
   const sym = ticker.toUpperCase().replace(/[^A-Z0-9.\-]/g, "");
   if (!sym) return null;
   const key = `${depth === "full" ? "fundfull" : "fund"}:${CACHE_VERSION}:${sym}`;
   const cached = await kvGet<CompanyFundamentals>(key);
-  if (cached && Date.now() - Date.parse(cached.fetchedAt) < (opts.maxAgeMs ?? DAY)) return cached;
+  if (cached && !isOutdated(cached) && Date.now() - Date.parse(cached.fetchedAt) < (opts.maxAgeMs ?? DAY)) return cached;
   if (opts.cacheOnly) return cached ?? null;
   const ref = await lookupCik(sym);
   if (!ref) return null;

@@ -100,7 +100,7 @@ export async function refreshScreenStore(opts: { budgetMs: number; maxAgeMs?: nu
   const store = await getScreenStore();
   const maxAge = opts.maxAgeMs ?? 7 * DAY;
   const queue = Object.keys(universe.rows)
-    .filter((t) => !store.rows[t] || Date.now() - Date.parse(store.rows[t].fetchedAt) > maxAge)
+    .filter((t) => !store.rows[t] || Date.now() - Date.parse(store.rows[t].fetchedAt) > maxAge || (store.rows[t].metrics.ttm.asOf != null && !store.rows[t].metrics.quality))
     .sort((a, b) => (store.rows[a] ? Date.parse(store.rows[a].fetchedAt) : 0) - (store.rows[b] ? Date.parse(store.rows[b].fetchedAt) : 0));
   let refreshed = 0, failed = 0, i = 0;
   const conc = opts.concurrency ?? 4;
@@ -136,5 +136,6 @@ function emptyMetrics(): FundamentalMetrics {
     pe: null, peg: null, epsGrowth3y: null, epsGrowthYoy: null, revenueGrowth3y: null, revenueGrowthYoy: null, growthForPeg: null,
     debtToEquity: null, equityNegative: false, fcfAnnual: [], fcfPositive: null, fcfGrowing: null,
     grossMargin: null, operatingMargin: null, netMargin: null, netMarginTrend: null, operatingMarginTrend: null, financial: false,
+    quality: { piotroski: null, altmanZ: null, altmanParts: null, roicAvg: null, roicYears: 0, fcfPositiveYears: 0, fcfYears: 0 },
   };
 }
