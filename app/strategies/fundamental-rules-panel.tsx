@@ -6,7 +6,7 @@ import type { StrategyCard } from "./types";
 import { saveStrategyRules } from "./actions";
 import { Button } from "@/app/components/ui-primitives";
 import FundamentalBacktest from "@/app/research/fundamental-backtest";
-import { PRESETS, RULE_INFO, parseRuleSet, presetRuleSet, type FundamentalRule, type FundamentalRuleSet } from "@/lib/fundamentals/rules";
+import { PRESETS, RULE_INFO, RULE_DEFAULTS, parseRuleSet, presetRuleSet, type FundamentalRule, type FundamentalRuleSet, type RuleKey } from "@/lib/fundamentals/rules";
 
 // The strategy's checks on a company's real financials (from its SEC filings): pick a preset
 // like Lynch growth, switch rules on or off, and tune the limits.
@@ -120,6 +120,23 @@ export default function FundamentalRulesPanel({ card }: { card: StrategyCard }) 
               </div>
             );
           })}
+          {(() => {
+            const missing = (Object.keys(RULE_INFO) as RuleKey[]).filter((k) => !draft.rules.some((r) => r.key === k));
+            if (missing.length === 0) return null;
+            return (
+              <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "var(--text-xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", borderTop: "1px solid var(--border-subtle)", paddingTop: "8px" }}>
+                Add a rule
+                <select value="" onChange={(e) => {
+                  const k = e.target.value as RuleKey;
+                  if (k) setDraft((d) => (d ? { preset: "custom", rules: [...d.rules, { ...RULE_DEFAULTS[k] }] } : d));
+                }}
+                  style={{ minHeight: "36px", maxWidth: "260px", padding: "0 8px", borderRadius: "var(--radius-sm)", border: "1px solid var(--border)", background: "var(--bg-elevated)", color: "var(--text-primary)", fontSize: "var(--text-xs)", fontFamily: "var(--font-body)" }}>
+                  <option value="">Choose…</option>
+                  {missing.map((k) => <option key={k} value={k}>{RULE_INFO[k].label}</option>)}
+                </select>
+              </label>
+            );
+          })()}
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
             <Button variant="primary" disabled={pending} onClick={() => save(draft)}>{pending ? "Saving…" : "Save rules"}</Button>
             {saved && <Button variant="ghost" disabled={pending} onClick={() => save(null)}>Remove rules</Button>}

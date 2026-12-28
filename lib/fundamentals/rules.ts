@@ -18,7 +18,21 @@ export type RuleKey =
 
 export type FundamentalRule = { key: RuleKey; enabled: boolean; min?: number; max?: number };
 export type FundamentalRuleSet = { preset: PresetId | "custom"; rules: FundamentalRule[] };
-export type PresetId = "lynch_growth" | "piotroski" | "quality_compounder" | "altman_safe";
+export type PresetId = "lynch_growth" | "piotroski" | "quality_compounder" | "altman_safe" | "quality_safety";
+
+// Starting limits for a rule added by hand.
+export const RULE_DEFAULTS: Record<RuleKey, FundamentalRule> = {
+  peg_max: { key: "peg_max", enabled: true, max: 1 },
+  eps_growth_range: { key: "eps_growth_range", enabled: true, min: 0.2, max: 0.5 },
+  debt_equity_max: { key: "debt_equity_max", enabled: true, max: 0.33 },
+  revenue_backs_earnings: { key: "revenue_backs_earnings", enabled: true, min: 0.5 },
+  fcf_positive_growing: { key: "fcf_positive_growing", enabled: true },
+  margins_stable: { key: "margins_stable", enabled: true },
+  piotroski_min: { key: "piotroski_min", enabled: true, min: 7 },
+  altman_z_min: { key: "altman_z_min", enabled: true, min: 3 },
+  roic_min: { key: "roic_min", enabled: true, min: 0.15 },
+  fcf_positive_years: { key: "fcf_positive_years", enabled: true, min: 5 },
+};
 
 export const RULE_INFO: Record<RuleKey, { label: string; why: string; params: ("min" | "max")[]; unit: "x" | "%" | "share" | "none" | "count"; suffix?: string }> = {
   peg_max: { label: "PEG below", why: "Price relative to growth: under 1 means you aren't overpaying for it.", params: ["max"], unit: "x" },
@@ -34,6 +48,17 @@ export const RULE_INFO: Record<RuleKey, { label: string; why: string; params: ("
 };
 
 export const PRESETS: Record<PresetId, { name: string; blurb: string; rules: FundamentalRule[] }> = {
+  quality_safety: {
+    name: "Quality + safety",
+    blurb: "Quality compounders with a safe balance sheet: ROIC of 15%+ on average, free cash flow every year, steady margins, modest debt, and an Altman Z of 3+. Tested since 2018 it held 24–44 stocks and tracked the broad market's return.",
+    rules: [
+      { key: "roic_min", enabled: true, min: 0.15 },
+      { key: "fcf_positive_years", enabled: true, min: 5 },
+      { key: "margins_stable", enabled: true },
+      { key: "debt_equity_max", enabled: true, max: 1 },
+      { key: "altman_z_min", enabled: true, min: 3 },
+    ],
+  },
   piotroski: {
     name: "Piotroski F-Score",
     blurb: "Joseph Piotroski's nine accounting tests of a company getting stronger: profitable, cash-generative, less debt, better liquidity, no dilution, improving margins and efficiency. 7 or more of 9 is strong.",

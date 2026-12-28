@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import StrategyRulesCheck from "./strategy-rules-check";
 import { parseRuleSet } from "@/lib/fundamentals/rules";
+import { getWatchDoc, isFlagged } from "@/lib/fundamentals/rule-watch";
 import { createClient } from "@/lib/supabase/server";
 import { getPortfolioValuation } from "@/lib/portfolio/valuation";
 import Sidebar from "@/app/components/sidebar";
@@ -249,6 +250,28 @@ export default async function SinglePortfolioPage({ params, searchParams }: Port
   const ruleStocks = valuation.valued_holdings
     .filter((h) => !["crypto", "cash", "manual", "option"].includes(String(h.asset_type ?? "").toLowerCase()))
     .map((h) => ({ ticker: h.ticker, price: h.current_price }));
+  // Rule watch history (nightly, per quarter) and when each holding was bought (for tax timing).
+  const [watchDoc, { data: buyRows }] = strategyRules
+    ? await Promise.all([
+        getWatchDoc(portfolio.id).catch(() => null),
+        supabase.from("portfolio_transactions").select("ticker, traded_at").eq("portfolio_id", portfolio.id).eq("transaction_type", "buy")
+          .then((r) => r, () => ({ data: null })),
+      ])
+    : [null, { data: null }];
+  const heldDates: Record<string, { first: string; last: string }> = {};
+  const noteDate = (t: string, d: string | null | undefined) => {
+    if (!t || !d) return;
+    const day = String(d).slice(0, 10), k = t.toUpperCase();
+    const cur = heldDates[k];
+    heldDates[k] = cur ? { first: day < cur.first ? day : cur.first, last: day > cur.last ? day : cur.last } : { first: day, last: day };
+  };
+  for (const l of (holdingLots ?? []) as { ticker: string; lot_type?: string; purchased_at?: string }[]) if (l.lot_type !== "SELL") noteDate(l.ticker, l.purchased_at);
+  for (const b of (buyRows ?? []) as { ticker: string; traded_at: string }[]) noteDate(b.ticker, b.traded_at);
+  for (const h of holdings ?? []) if (!heldDates[String(h.ticker).toUpperCase()]) noteDate(h.ticker, h.opened_at);
+  const watch: Record<string, { quarters: { q: string; verdict: string; misses: string[] }[]; flagged: boolean }> = {};
+  for (const [t, hist] of Object.entries(watchDoc?.holdings ?? {})) {
+    watch[t] = { quarters: Object.entries(hist).sort(([a], [b]) => a.localeCompare(b)).map(([q, e]) => ({ q, verdict: e.verdict, misses: e.misses })), flagged: isFlagged(hist) };
+  }
   const currentVersionNumber = activeAssignment?.strategy_versions?.version_number ?? null;
   const shouldShowUpgradeButton =
     currentVersionNumber !== null &&
@@ -474,7 +497,7 @@ export default async function SinglePortfolioPage({ params, searchParams }: Port
                         total={valuation.total_portfolio_value}
                       />
                       {strategyRules && ruleStocks.length > 0 && (
-                        <StrategyRulesCheck strategyName={rulesStrategyName} rules={strategyRules} stocks={ruleStocks} />
+                        <StrategyRulesCheck strategyName={rulesStrategyName} rules={strategyRules} stocks={ruleStocks} watch={watch} heldDates={heldDates} />
                       )}
                       <HoldingsTable
                         portfolioId={portfolio.id}
