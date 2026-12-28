@@ -28,13 +28,14 @@ const DIMENSION_LABELS: Record<string, string> = {
   liquidity: "Liquidity", inflation: "Inflation", geopolitical: "Geopolitical",
 };
 
-const DIM_WEIGHTS: Record<string, number> = {
+// Shared with the Market City detail panel (app/components/market-city) — one source of truth.
+export const DIM_WEIGHTS: Record<string, number> = {
   macro: 0.28, growth: 0.22, volatility: 0.18, liquidity: 0.14, inflation: 0.08, geopolitical: 0.10,
 };
 
-type DimComponent = { label: string; weight: number; signalKey?: string };
+export type DimComponent = { label: string; weight: number; signalKey?: string };
 
-const DIM_INFO: Record<string, { desc: string; components: DimComponent[] }> = {
+export const DIM_INFO: Record<string, { desc: string; components: DimComponent[] }> = {
   macro: {
     desc: "Overall quality of the macroeconomic backdrop — are structural conditions favorable for risk-taking?",
     components: [
@@ -80,9 +81,9 @@ const DIM_INFO: Record<string, { desc: string; components: DimComponent[] }> = {
   },
 };
 
-type LearnEntry = { title: string; desc: string; why: string };
+export type LearnEntry = { title: string; desc: string; why: string };
 
-const SIGNAL_LEARN: Record<string, LearnEntry> = {
+export const SIGNAL_LEARN: Record<string, LearnEntry> = {
   yieldCurve: {
     title: "Yield Curve (10Y − 2Y spread)",
     desc: "The difference between 10-year and 2-year U.S. Treasury yields. Positive = normal upward slope. Negative = inverted.",
@@ -125,7 +126,7 @@ const SIGNAL_LEARN: Record<string, LearnEntry> = {
   },
 };
 
-const SIGNAL_LABEL_MAP: Record<string, string> = {
+export const SIGNAL_LABEL_MAP: Record<string, string> = {
   yieldCurve: "Yield curve",
   fedPolicy: "Fed policy",
   inflation: "Inflation",
@@ -225,7 +226,7 @@ function DimensionDetail({
   );
 }
 
-function SignalRow({
+export function SignalRow({
   signalKey, value, active, onClick,
 }: {
   signalKey: string; value: string; active: boolean; onClick: () => void;

@@ -1,13 +1,15 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Canvas } from "@react-three/fiber";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import {
-  DIMENSION_LABELS, DIMENSION_ORDER, bandColor, beaconColor, buildingHeight, litWindows, towerHeight,
+  DIMENSION_LABELS, DIMENSION_ORDER, bandColor, beaconColor, buildingHeight, dimensionMeaning, litWindows, towerHeight,
   type DimensionKey, type RegimeLevel,
 } from "@/lib/regime/city-mapping";
+
+export type CitySelection = DimensionKey | "tower";
 
 // The Market City: a low-poly city at night. The Regime Tower in the middle is the overall
 // score; around it, one building per regime dimension, each with its own silhouette. Height and
@@ -219,14 +221,77 @@ const SILHOUETTE: Record<DimensionKey, (p: { h: number; tint: string; score: num
   macro: MacroHall, growth: GrowthTower, volatility: StabilityBlock, liquidity: LiquidityGlass, inflation: InflationTower, geopolitical: GeoTower,
 };
 
-function Label({ title, value, sub, color, strong }: { title: string; value: string; sub?: string; color: string; strong?: boolean }) {
+function Label({ title, value, sub, color, strong, active, detail, onClick, onHover }: {
+  title: string; value: string; sub?: string; color: string; strong?: boolean;
+  active?: boolean; detail?: string; onClick?: () => void; onHover?: (on: boolean) => void;
+}) {
   return (
-    <div style={{ pointerEvents: "none", whiteSpace: "nowrap", textAlign: "center", padding: strong ? "5px 10px" : "3px 8px", borderRadius: "8px", background: "rgba(8,14,11,0.82)", border: `1px solid ${color}`, color: "#eef6f1", fontFamily: "var(--font-body)", fontSize: strong ? "12px" : "11px", lineHeight: 1.25, transform: "translateY(-50%)" }}>
+    <button type="button" tabIndex={-1} aria-hidden onClick={onClick} onPointerEnter={() => onHover?.(true)} onPointerLeave={() => onHover?.(false)}
+      style={{ cursor: onClick ? "pointer" : "default", whiteSpace: "nowrap", textAlign: "center", padding: strong ? "5px 10px" : "3px 8px", borderRadius: "8px", background: active ? "rgba(8,14,11,0.95)" : "rgba(8,14,11,0.82)", border: `${active ? 2 : 1}px solid ${color}`, color: "#eef6f1", fontFamily: "var(--font-body)", fontSize: strong ? "12px" : "11px", lineHeight: 1.25, transform: "translateY(-50%)", boxShadow: active ? "0 4px 18px rgba(0,0,0,0.45)" : "none" }}>
       <span style={{ fontWeight: 700 }}>{title}</span>
       <span style={{ fontFamily: "var(--font-mono)", marginLeft: "6px", color }}>{value}</span>
       {sub && <div style={{ fontSize: "10px", color: "#a8b8af" }}>{sub}</div>}
-    </div>
+      {active && detail && <div style={{ fontSize: "10px", color: "#cfe0d6", marginTop: "2px", maxWidth: "220px", whiteSpace: "normal" }}>{detail}</div>}
+    </button>
   );
+}
+
+// A soft glow on the ground under the hovered / selected building.
+function HoverRing({ radius, color }: { radius: number; color: string }) {
+  return (
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]} raycast={() => {}}>
+      <ringGeometry args={[radius, radius + 0.28, 40]} />
+      <meshBasicMaterial color={color} transparent opacity={0.85} toneMapped={false} />
+    </mesh>
+  );
+}
+
+// Glides the camera to the selected building (or back to the overview); lets go as soon as
+// the person drags, and never chases forever.
+// `azimuth`: where around the city to look from (radians, like Math.atan2(x, z)); null keeps the
+// current angle. Chosen so nothing stands between the camera and what was picked.
+function CameraRig({ target, distance, reduced, azimuth }: { target: [number, number, number]; distance: number; reduced: boolean; azimuth: number | null }) {
+  const { camera, controls, invalidate } = useThree() as unknown as {
+    camera: THREE.PerspectiveCamera; invalidate: () => void;
+    controls: { target: THREE.Vector3; update: () => void; addEventListener?: (t: string, f: () => void) => void; removeEventListener?: (t: string, f: () => void) => void } | null;
+  };
+  const moving = useRef(true);
+  const started = useRef<number | null>(null);
+  const [goal] = useState(() => new THREE.Vector3());
+  const [dir] = useState(() => new THREE.Vector3());
+  useEffect(() => { moving.current = true; started.current = null; invalidate(); }, [target[0], target[1], target[2], distance, azimuth, invalidate]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!controls?.addEventListener) return;
+    const stop = () => { moving.current = false; };
+    controls.addEventListener("start", stop);
+    return () => controls.removeEventListener?.("start", stop);
+  }, [controls]);
+  useFrame((state) => {
+    if (!controls || !moving.current) return;
+    if (started.current === null) started.current = state.clock.elapsedTime;
+    goal.set(...target);
+    const k = reduced ? 1 : 0.09;
+    controls.target.lerp(goal, k);
+    dir.copy(camera.position).sub(controls.target);
+    const d = dir.length();
+    if (azimuth != null) {
+      // swing around the shortest way toward the clear viewing angle, keeping the height angle
+      const flat = Math.hypot(dir.x, dir.z), cur = Math.atan2(dir.x, dir.z);
+      let delta = azimuth - cur;
+      while (delta > Math.PI) delta -= Math.PI * 2;
+      while (delta < -Math.PI) delta += Math.PI * 2;
+      const next = cur + delta * k;
+      dir.set(Math.sin(next) * flat, dir.y, Math.cos(next) * flat);
+    }
+    dir.setLength(d + (distance - d) * k);
+    camera.position.copy(controls.target).add(dir);
+    controls.update();
+    const angleOk = azimuth == null || Math.abs(Math.atan2(Math.sin(azimuth - Math.atan2(dir.x, dir.z)), Math.cos(azimuth - Math.atan2(dir.x, dir.z)))) < 0.01;
+    const done = controls.target.distanceTo(goal) < 0.02 && Math.abs(d - distance) < 0.05 && angleOk;
+    if (done || state.clock.elapsedTime - started.current > 2.5) moving.current = false;
+    else invalidate();
+  });
+  return null;
 }
 
 // ── the Regime Tower ──────────────────────────────────────────────────────────
@@ -305,15 +370,62 @@ function Ground() {
   );
 }
 
-export default function MarketCityScene({ score, level, label, dimensions }: {
+// With the detail panel open on a wide screen, shift the picture left so the selected building
+// sits in the visible part instead of behind the panel.
+function ViewOffset({ panelOpen }: { panelOpen: boolean }) {
+  const { camera, size, invalidate } = useThree() as unknown as { camera: THREE.PerspectiveCamera; size: { width: number; height: number }; invalidate: () => void };
+  useEffect(() => {
+    const wide = size.width > 640;
+    if (panelOpen && wide) {
+      const shift = Math.min(380, size.width * 0.4) / 2;
+      camera.setViewOffset(size.width, size.height, shift, 0, size.width, size.height);
+    } else {
+      camera.clearViewOffset();
+    }
+    invalidate();
+  }, [panelOpen, size.width, size.height, camera, invalidate]);
+  return null;
+}
+
+const OVERVIEW_TARGET: [number, number, number] = [0, 2.6, 0];
+const OVERVIEW_DISTANCE = Math.hypot(15, 12.5 - 2.6, 17);
+
+export default function MarketCityScene({ score, level, label, dimensions, selected, hovered, onSelect, onHover, active, drift, onInteract, reduced }: {
   score: number;
   level: RegimeLevel;
   label: string;
   dimensions: CityDimension[];
+  selected: CitySelection | null;
+  hovered: CitySelection | null;
+  onSelect: (s: CitySelection) => void;
+  onHover: (s: CitySelection | null) => void;
+  active: boolean;        // on screen and the tab is visible: render; otherwise pause
+  drift: boolean;         // slow idle turn (off once the person interacts, or with reduced motion)
+  onInteract: () => void;
+  reduced: boolean;       // prefers-reduced-motion: no drift, no camera flights
 }) {
   const [lowPower] = useState(() => typeof window !== "undefined" && window.matchMedia?.("(max-width: 768px), (pointer: coarse)").matches);
+  const pick = (s: CitySelection) => (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); onSelect(s); };
+  const over = (s: CitySelection) => (e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); onHover(s); document.body.style.cursor = "pointer"; };
+  const out = () => { onHover(null); document.body.style.cursor = ""; };
+  // where the camera looks: the selected building's middle, or the whole city
+  const focus = ((): { target: [number, number, number]; distance: number; azimuth: number | null } => {
+    if (selected === "tower") {
+      // through the gap between two buildings (halfway between neighbours on the ring)
+      const [x0, z0] = spot(0), [x1, z1] = spot(1);
+      return { target: [0, towerHeight(score) * 0.72, 0], distance: 17, azimuth: Math.atan2((x0 + x1) / 2, (z0 + z1) / 2) };
+    }
+    if (selected) {
+      const i = DIMENSION_ORDER.indexOf(selected);
+      const [x, z] = spot(i);
+      const d = dimensions.find((x) => x.key === selected);
+      // from outside the ring, looking in: nothing between the camera and the building
+      return { target: [x, buildingHeight(d?.score ?? 50) * 0.55, z], distance: 10.5, azimuth: Math.atan2(x, z) };
+    }
+    return { target: OVERVIEW_TARGET, distance: OVERVIEW_DISTANCE, azimuth: null };
+  })();
   return (
-    <Canvas frameloop="demand" dpr={lowPower ? [1, 1.5] : [1, 2]} camera={{ position: [15, 12.5, 17], fov: lowPower ? 50 : 40 }}
+    <Canvas frameloop={active ? (drift && !selected ? "always" : "demand") : "never"} dpr={lowPower ? [1, 1.5] : [1, 2]} camera={{ position: [15, 12.5, 17], fov: lowPower ? 50 : 40 }}
       gl={{ antialias: !lowPower, powerPreference: lowPower ? "low-power" : "high-performance" }}>
       <color attach="background" args={[C.bg]} />
       <fog attach="fog" args={[C.fog, 22, 46]} />
@@ -326,7 +438,10 @@ export default function MarketCityScene({ score, level, label, dimensions }: {
       <Html position={[0, -50, 0]} style={{ display: "none" }}><span /></Html>
       <Ground />
       <Skyline />
-      <RegimeTower score={score} level={level} />
+      <group onClick={pick("tower")} onPointerOver={over("tower")} onPointerOut={out}>
+        <RegimeTower score={score} level={level} />
+      </group>
+      {(hovered === "tower" || selected === "tower") && <HoverRing radius={1.0} color={beaconColor(level)} />}
       {dimensions.map((d) => {
         const i = DIMENSION_ORDER.indexOf(d.key);
         const [x, z] = spot(i);
@@ -335,21 +450,28 @@ export default function MarketCityScene({ score, level, label, dimensions }: {
         const Shape = SILHOUETTE[d.key];
         // face the center
         const rotY = Math.atan2(-x, -z);
+        const lit = hovered === d.key || selected === d.key;
         return (
           <group key={d.key} position={[x, 0, z]}>
-            <group rotation={[0, rotY, 0]}>
+            <group rotation={[0, rotY, 0]} onClick={pick(d.key)} onPointerOver={over(d.key)} onPointerOut={out}>
               <Shape h={h} tint={tint} score={d.score} />
             </group>
-            <Html position={[0, h + (d.key === "growth" ? 2.3 : d.key === "geopolitical" ? 1.9 : 0.7), 0]} center zIndexRange={[20, 0]}>
-              <Label title={DIMENSION_LABELS[d.key]} value={String(d.score)} sub={d.limited ? "limited data" : undefined} color={tint} />
+            {lit && <HoverRing radius={1.45} color={tint} />}
+            <Html position={[0, h + (d.key === "growth" ? 2.3 : d.key === "geopolitical" ? 1.9 : 0.7), 0]} center zIndexRange={lit ? [35, 25] : [20, 0]}>
+              <Label title={DIMENSION_LABELS[d.key]} value={String(d.score)} sub={d.limited ? "limited data" : undefined} color={tint}
+                active={lit} detail={dimensionMeaning(d.key, d.score)} onClick={() => onSelect(d.key)} onHover={(on) => onHover(on ? d.key : null)} />
             </Html>
           </group>
         );
       })}
       <Html position={[0, towerHeight(score) + 2.1, 0]} center zIndexRange={[40, 30]}>
-        <Label title={label} value={`${score}/100`} color={beaconColor(level)} strong />
+        <Label title={label} value={`${score}/100`} color={beaconColor(level)} strong active={hovered === "tower" || selected === "tower"}
+          detail="The overall score. Tap for how it's built." onClick={() => onSelect("tower")} onHover={(on) => onHover(on ? "tower" : null)} />
       </Html>
-      <OrbitControls makeDefault target={[0, 2.6, 0]} enablePan={false} enableZoom={false} minPolarAngle={0.55} maxPolarAngle={1.25} rotateSpeed={0.6} />
+      <OrbitControls makeDefault target={OVERVIEW_TARGET} enablePan={false} enableZoom={false} minPolarAngle={0.55} maxPolarAngle={1.25} rotateSpeed={0.6}
+        autoRotate={drift && !selected && !reduced} autoRotateSpeed={0.35} onStart={onInteract} />
+      <CameraRig target={focus.target} distance={focus.distance} reduced={reduced} azimuth={focus.azimuth} />
+      <ViewOffset panelOpen={!!selected} />
     </Canvas>
   );
 }

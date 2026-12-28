@@ -1,11 +1,13 @@
 "use client";
 
-import { Component, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Component, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import type { RegimeSnapshot } from "@/lib/market-data/regime";
 import MarketRegimeCard from "@/app/components/market-regime-card";
+import CityDetailPanel from "./city-detail-panel";
+import type { CitySelection } from "./market-city-scene";
 import {
-  DIMENSION_LABELS, DIMENSION_ORDER, WEATHER_LABEL, bandFor, isLimited, weatherFor,
+  DIMENSION_LABELS, DIMENSION_ORDER, WEATHER_LABEL, bandFor, dimensionMeaning, isLimited, weatherFor,
   type DimensionKey, type RegimeLevel,
 } from "@/lib/regime/city-mapping";
 
@@ -64,6 +66,32 @@ export default function MarketRegimePanel() {
   const [regime, setRegime] = useState<RegimeSnapshot | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [nowMs] = useState(() => Date.now());
+  // interaction
+  const [selected, setSelected] = useState<CitySelection | null>(null);
+  const [hovered, setHovered] = useState<CitySelection | null>(null);
+  const [touched, setTouched] = useState(false);           // the person has dragged: no more drift
+  const [reduced] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+  const [onScreen, setOnScreen] = useState(true);
+  const [tabVisible, setTabVisible] = useState(true);
+  const stageRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(([e]) => setOnScreen(e.isIntersecting), { threshold: 0.05 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [loaded, view, regime]);   // the stage exists once the city is showing
+  useEffect(() => {
+    const onVis = () => setTabVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+  useEffect(() => {
+    if (!selected) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setSelected(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selected]);
 
   useEffect(() => {
     let live = true;
@@ -113,29 +141,53 @@ export default function MarketRegimePanel() {
       </div>
 
       {/* the city */}
-      <div style={{ position: "relative", height: "clamp(360px, 58vw, 520px)", background: "var(--dark-panel)", touchAction: "pan-y" }}>
+      <div ref={stageRef} style={{ position: "relative", height: "clamp(380px, 58vw, 520px)", background: "var(--dark-panel)", touchAction: "pan-y" }}>
         <SceneBoundary fallback={<div style={{ padding: "16px", color: "var(--text-secondary)", fontSize: "var(--text-xs)" }}>The city couldn&apos;t load on this device. <button type="button" onClick={() => writeView("simple")} style={{ background: "none", border: "none", color: "var(--brand-blue)", cursor: "pointer", fontSize: "inherit" }}>Use the simple view</button></div>}>
-          <MarketCityScene score={regime.score} level={regime.level} label={regime.label} dimensions={dims} />
+          <MarketCityScene score={regime.score} level={regime.level} label={regime.label} dimensions={dims}
+            selected={selected} hovered={hovered} onSelect={(sel) => { setSelected(sel); setTouched(true); }} onHover={setHovered}
+            active={onScreen && tabVisible} drift={!touched && !reduced} onInteract={() => setTouched(true)} reduced={reduced} />
         </SceneBoundary>
+        {!selected && (
+          <div aria-hidden style={{ position: "absolute", left: "12px", bottom: "10px", fontSize: "var(--text-2xs)", color: "rgba(232,242,236,0.7)", fontFamily: "var(--font-body)", pointerEvents: "none" }}>
+            Tap a building to see why · drag to turn
+          </div>
+        )}
+        {selected && (
+          <CityDetailPanel selection={selected} regime={regime}
+            limited={Object.fromEntries(dims.map((d) => [d.key, d.limited]))}
+            onClose={() => setSelected(null)} onReset={() => setSelected(null)} />
+        )}
       </div>
 
       {/* legend + the numbers, so nothing depends on the picture or on color */}
       <div style={{ padding: "10px 18px 14px" }}>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", marginBottom: "8px" }}>
+        {/* the buildings as real buttons: keyboard + screen readers reach every one, and the
+            numbers never depend on the picture */}
+        <div role="group" aria-label="Regime parts" style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "8px" }}>
+          <button type="button" aria-pressed={selected === "tower"} aria-label={`Overall: ${regime.label}, ${regime.score} out of 100`}
+            onClick={() => setSelected(selected === "tower" ? null : "tower")} className="city-part">
+            Overall <span style={{ fontFamily: "var(--font-mono)", fontWeight: 700, color: tone }}>{regime.score}</span>
+          </button>
           {dims.map((d) => (
-            <span key={d.key} style={{ fontSize: "var(--text-xs)", fontFamily: "var(--font-body)", color: "var(--text-secondary)" }}>
+            <button key={d.key} type="button" aria-pressed={selected === d.key}
+              aria-label={`${DIMENSION_LABELS[d.key]}: ${d.score} out of 100. ${dimensionMeaning(d.key, d.score)}${d.limited ? ". Limited data" : ""}`}
+              onClick={() => setSelected(selected === d.key ? null : d.key)} onMouseEnter={() => setHovered(d.key)} onMouseLeave={() => setHovered(null)}
+              onFocus={() => setHovered(d.key)} onBlur={() => setHovered(null)} className="city-part">
               {DIMENSION_LABELS[d.key]}{" "}
               <span style={{ fontFamily: "var(--font-mono)", fontWeight: 700, color: BAND_TONE[bandFor(d.score)] }}>{d.score}</span>
-              {d.limited && <span style={{ color: "var(--text-tertiary)" }}> (limited data)</span>}
-            </span>
+              {d.limited && <span style={{ color: "var(--text-tertiary)" }}> · limited</span>}
+            </button>
           ))}
+          <style>{`.city-part { min-height: 36px; padding: 0 10px; border-radius: var(--radius-full); border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text-secondary); font-family: var(--font-body); font-size: var(--text-xs); cursor: pointer; }
+            .city-part[aria-pressed="true"] { border-color: var(--brand-blue); background: rgba(14,165,160,0.12); color: var(--text-primary); }
+            .city-part:focus-visible { outline: 2px solid var(--brand-blue); outline-offset: 2px; }`}</style>
         </div>
         <details>
           <summary style={{ cursor: "pointer", fontSize: "var(--text-xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", minHeight: "28px" }}>How to read this</summary>
           <ul style={{ margin: "6px 0 0", paddingLeft: "18px", fontSize: "var(--text-xs)", color: "var(--text-secondary)", lineHeight: 1.6, fontFamily: "var(--font-body)" }}>
             <li>The tall tower in the middle is the overall score; its beacon and the weather show the overall mood (clear, light clouds, overcast, rain, storm).</li>
             <li>Each surrounding building is one part of the score. Taller with more lit windows means more favorable. Higher is better for every part, so Inflation 73 means inflation conditions are favorable.</li>
-            <li>Roof color: <span style={{ color: "var(--green)" }}>green 65+</span>, <span style={{ color: "var(--amber)" }}>amber 45–64</span>, <span style={{ color: "var(--red)" }}>red under 45</span>. Drag to turn the city.</li>
+            <li>Roof color: <span style={{ color: "var(--green)" }}>green 65+</span>, <span style={{ color: "var(--amber)" }}>amber 45–64</span>, <span style={{ color: "var(--red)" }}>red under 45</span>. Drag to turn the city; tap a building (or a button above) for the details.</li>
           </ul>
         </details>
       </div>
