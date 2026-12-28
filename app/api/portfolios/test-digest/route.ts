@@ -7,8 +7,7 @@ import { buildDigestHtml, buildDigestSubject, type DigestTemplateData } from "@/
 import { generateDigestPDF } from "@/lib/email/generate-pdf";
 import { getFinnhubQuote } from "@/lib/market-data/finnhub";
 import { buildExtraDigestSections } from "@/lib/email/build-digest-sections";
-import { calculateTwr } from "@/lib/portfolio/twr";
-import { sanitizeSnapshots, isExternalCashFlow } from "@/lib/portfolio/benchmark";
+import { computeDigestPerformance } from "@/lib/email/digest-performance";
 
 export const maxDuration = 60;
 
@@ -105,62 +104,11 @@ export async function POST(request: Request) {
   // Performance — net (TWR) return, deposit-neutral like the charts
   let performance: DigestTemplateData["performance"] = null;
   if (include_performance) {
-    const [{ data: snapsRaw }, { data: flowsRaw }, { data: holdingsForBasis }] = await Promise.all([
-      adminSupabase
-        .from("portfolio_snapshots")
-        .select("total_value, snapshot_date")
-        .eq("portfolio_id", portfolioId)
-        .order("snapshot_date", { ascending: true })
-        .limit(1000),
-      adminSupabase
-        .from("cash_ledger")
-        .select("amount, direction, effective_at, reason")
-        .eq("portfolio_id", portfolioId),
-      adminSupabase
-        .from("holdings")
-        .select("shares, average_cost_basis")
-        .eq("portfolio_id", portfolioId),
-    ]);
-    const totalCostBasis = (holdingsForBasis ?? []).reduce(
-      (s, h) => s + Number(h.shares ?? 0) * Number(h.average_cost_basis ?? 0), 0
-    );
-    const rawSnaps = (snapsRaw ?? [])
-      .map((s) => ({ snapshot_date: s.snapshot_date as string, total_value: Number(s.total_value) }))
-      .filter((s) => Number.isFinite(s.total_value) && s.total_value > 0);
-    const snaps = sanitizeSnapshots(rawSnaps, totalCostBasis);
-    // Dividends/interest are return, not an external flow — netting them out like a
-    // deposit would understate the return by the exact amount of dividend income received.
-    const cashFlows = (flowsRaw ?? [])
-      .filter((f) => isExternalCashFlow(f.reason as string | null))
-      .map((f) => ({
-        effective_at: f.effective_at as string,
-        direction: (f.direction as string | null) ?? "IN",
-        amount: Number(f.amount ?? 0),
-      }));
-    if (snaps.length > 0) {
-      const latestVal = snaps[snaps.length - 1].total_value;
-      // Linked portfolios carry an authoritative money-weighted return; snapshot TWR on a
-      // synced value line counts deposits as gains, so prefer broker_return_pct when set.
-      const { data: brRow } = await adminSupabase.from("portfolios").select("broker_return_pct").eq("id", portfolioId).maybeSingle().then((r) => r, () => ({ data: null }));
-      const brokerPct = brRow?.broker_return_pct != null ? Number(brRow.broker_return_pct) : null;
-      const allTimeReturnPct = (brokerPct != null && Number.isFinite(brokerPct)) ? brokerPct : calculateTwr(snaps, cashFlows);
-      let baselineIdx = -1;
-      for (let i = 0; i < snaps.length; i++) {
-        if (new Date(snaps[i].snapshot_date) <= periodStart) baselineIdx = i; else break;
-      }
-      if (baselineIdx < 0) baselineIdx = 0;
-      const periodSnaps = snaps.slice(baselineIdx);
-      const baselineVal = periodSnaps[0]?.total_value ?? null;
-      const periodTwr = calculateTwr(periodSnaps, cashFlows);
-      const periodReturnAbs = baselineVal != null && periodTwr != null ? baselineVal * (periodTwr / 100) : null;
-      performance = {
-        totalValue: latestVal,
-        weekReturnPct: periodTwr != null ? Math.round(periodTwr * 10) / 10 : null,
-        weekReturnAbs: periodReturnAbs != null ? Math.round(periodReturnAbs) : null,
-        allTimeReturnPct: allTimeReturnPct != null ? Math.round(allTimeReturnPct * 10) / 10 : null,
-        inceptionDate: snaps[0].snapshot_date,
-      };
-    }
+    // Same calculation as the scheduled digest (lib/email/digest-performance.ts)
+    const { data: pRow } = await adminSupabase.from("portfolios").select("cash_balance").eq("id", portfolioId).maybeSingle();
+    performance = await computeDigestPerformance({
+      admin: adminSupabase, portfolioId, cashBalance: Number(pRow?.cash_balance ?? 0), period, periodStart, quotedPrices: {},
+    });
   }
 
   // Holdings — fetch live prices from Finnhub, works for public and private portfolios

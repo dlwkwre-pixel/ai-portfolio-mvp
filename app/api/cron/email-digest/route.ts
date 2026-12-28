@@ -6,8 +6,7 @@ import { buildDigestHtml, buildDigestSubject, type DigestTemplateData } from "@/
 import { generateDigestPDF } from "@/lib/email/generate-pdf";
 import { getFinnhubQuote } from "@/lib/market-data/finnhub";
 import { buildExtraDigestSections } from "@/lib/email/build-digest-sections";
-import { calculateTwr } from "@/lib/portfolio/twr";
-import { sanitizeSnapshots, isExternalCashFlow } from "@/lib/portfolio/benchmark";
+import { computeDigestPerformance } from "@/lib/email/digest-performance";
 
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://buytune.io";
@@ -173,89 +172,12 @@ export async function GET(request: Request) {
 
       // ── Performance — net (time-weighted) return, deposit-neutral like the charts ─
       let performance: DigestTemplateData["performance"] = null;
+      const quotedPrices: Record<string, number> = {};
       if (pref.include_performance) {
-        const [{ data: snapsRaw }, { data: flowsRaw }, { data: holdingsForBasis }] = await Promise.all([
-          adminSupabase
-            .from("portfolio_snapshots")
-            .select("total_value, snapshot_date")
-            .eq("portfolio_id", pref.portfolio_id)
-            .order("snapshot_date", { ascending: true })
-            .limit(1000),
-          adminSupabase
-            .from("cash_ledger")
-            .select("amount, direction, effective_at, reason")
-            .eq("portfolio_id", pref.portfolio_id),
-          adminSupabase
-            .from("holdings")
-            .select("shares, average_cost_basis")
-            .eq("portfolio_id", pref.portfolio_id),
-        ]);
-
-        // Cost basis lets us trim the near-zero "reconstruction ramp-up" snapshots
-        // exactly like the chart does (sanitizeSnapshots), so the email's net
-        // return matches what the user sees on the chart.
-        const totalCostBasis = (holdingsForBasis ?? []).reduce(
-          (s, h) => s + Number(h.shares ?? 0) * Number(h.average_cost_basis ?? 0), 0
-        );
-        const rawSnaps = (snapsRaw ?? [])
-          .map((s) => ({ snapshot_date: s.snapshot_date as string, total_value: Number(s.total_value) }))
-          .filter((s) => Number.isFinite(s.total_value) && s.total_value > 0);
-        const snaps = sanitizeSnapshots(rawSnaps, totalCostBasis);
-        // Dividends/interest are return, not an external flow — netting them out like a
-        // deposit would understate the return by the exact amount of dividend income received.
-        const cashFlows = (flowsRaw ?? [])
-          .filter((f) => isExternalCashFlow(f.reason as string | null))
-          .map((f) => ({
-            effective_at: f.effective_at as string,
-            direction: (f.direction as string | null) ?? "IN",
-            amount: Number(f.amount ?? 0),
-          }));
-
-        if (snaps.length > 0) {
-          const latestVal = snaps[snaps.length - 1].total_value;
-
-          // Net return since inception. For a linked portfolio, use the broker's OWN
-          // return (authoritative); otherwise TWR from snapshots/flows.
-          const { data: brRow } = await adminSupabase.from("portfolios").select("broker_return_pct").eq("id", pref.portfolio_id).maybeSingle().then((r) => r, () => ({ data: null }));
-          const brokerReturnPct = brRow?.broker_return_pct != null ? Number(brRow.broker_return_pct) : null;
-          const allTimeReturnPct = (brokerReturnPct != null && Number.isFinite(brokerReturnPct)) ? brokerReturnPct : calculateTwr(snaps, cashFlows);
-
-          // Period net return: baseline = last snapshot on/before the period start
-          let baselineIdx = -1;
-          for (let i = 0; i < snaps.length; i++) {
-            if (new Date(snaps[i].snapshot_date) <= periodStart) baselineIdx = i; else break;
-          }
-          if (baselineIdx < 0) baselineIdx = 0;
-          const periodSnaps = snaps.slice(baselineIdx);
-          const baselineVal = periodSnaps[0]?.total_value ?? null;
-          let periodTwr = calculateTwr(periodSnaps, cashFlows);
-          // Linked portfolios: snapshot TWR counts deposits as gains (external flows
-          // aren't in cash_ledger for them). Use the deposit-free growth index the sync
-          // stores with the chart, same as the chart's timeframe stats.
-          if (brokerReturnPct != null) {
-            try {
-              const { data: mirrorRow } = await adminSupabase.from("chart_cache").select("result").eq("cache_key", `benchmirror:${pref.portfolio_id}`).maybeSingle();
-              const twrIndex = (mirrorRow?.result as { twrIndex?: Array<{ date: string; value: number }> } | null)?.twrIndex;
-              if (twrIndex && twrIndex.length >= 2) {
-                const startKey = periodStart.toISOString().slice(0, 10);
-                let idx0: number | null = null;
-                for (const pt of twrIndex) { if (pt.date.slice(0, 10) <= startKey || idx0 === null) idx0 = pt.value; }
-                const idx1 = twrIndex[twrIndex.length - 1].value;
-                if (idx0 != null && idx0 > 0) periodTwr = (idx1 / idx0 - 1) * 100;
-              }
-            } catch { /* fall back to snapshot TWR */ }
-          }
-          // Deposit-neutral dollar gain implied by the net return over the period
-          const periodReturnAbs = baselineVal != null && periodTwr != null ? baselineVal * (periodTwr / 100) : null;
-
-          performance = {
-            totalValue: latestVal,
-            weekReturnPct: periodTwr != null ? Math.round(periodTwr * 10) / 10 : null,
-            weekReturnAbs: periodReturnAbs != null ? Math.round(periodReturnAbs) : null,
-            allTimeReturnPct: allTimeReturnPct != null ? Math.round(allTimeReturnPct * 10) / 10 : null,
-            inceptionDate: snaps[0].snapshot_date,
-          };
-        }
+        performance = await computeDigestPerformance({
+          admin: adminSupabase, portfolioId: pref.portfolio_id, cashBalance: Number(portfolio.cash_balance ?? 0),
+          period, periodStart, quotedPrices,
+        });
       }
 
       // ── Holdings — live Finnhub prices, works for public and private portfolios ─
@@ -272,6 +194,7 @@ export async function GET(request: Request) {
           for (let i = 0; i < rawHoldings.length; i += BATCH) {
             const batch = rawHoldings.slice(i, i + BATCH);
             await Promise.all(batch.map(async (h) => {
+              if (quotedPrices[h.ticker]) { quotes[h.ticker] = quotedPrices[h.ticker]; return; }
               const q = await getFinnhubQuote(h.ticker);
               quotes[h.ticker] = q?.c ?? (Number(h.average_cost_basis) || 0);
             }));
