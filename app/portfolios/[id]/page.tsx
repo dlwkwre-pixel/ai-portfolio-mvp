@@ -1,4 +1,6 @@
 import { notFound, redirect } from "next/navigation";
+import StrategyRulesCheck from "./strategy-rules-check";
+import { parseRuleSet } from "@/lib/fundamentals/rules";
 import { createClient } from "@/lib/supabase/server";
 import { getPortfolioValuation } from "@/lib/portfolio/valuation";
 import Sidebar from "@/app/components/sidebar";
@@ -229,7 +231,7 @@ export default async function SinglePortfolioPage({ params, searchParams }: Port
       cashBalance: Number(portfolio.cash_balance ?? 0),
     }),
     activeAssignment?.strategy_id
-      ? supabase.from("strategy_versions").select("id, version_number")
+      ? supabase.from("strategy_versions").select("id, version_number, scanner_bounds_json")
           .eq("strategy_id", activeAssignment.strategy_id)
           .order("version_number", { ascending: false }).limit(1).maybeSingle()
       : Promise.resolve({ data: null }),
@@ -241,6 +243,12 @@ export default async function SinglePortfolioPage({ params, searchParams }: Port
   ]);
 
   const latestAvailableVersionNumber = latestVersionResult.data?.version_number ?? null;
+  // The assigned strategy's checks on company financials (Strategies → Fundamental rules).
+  const strategyRules = parseRuleSet((latestVersionResult.data as { scanner_bounds_json?: { fundamental_rules?: unknown } | null } | null)?.scanner_bounds_json?.fundamental_rules);
+  const rulesStrategyName = (activeAssignment as { strategies?: { name?: string } | null } | null)?.strategies?.name ?? "your strategy";
+  const ruleStocks = valuation.valued_holdings
+    .filter((h) => !["crypto", "cash", "manual", "option"].includes(String(h.asset_type ?? "").toLowerCase()))
+    .map((h) => ({ ticker: h.ticker, price: h.current_price }));
   const currentVersionNumber = activeAssignment?.strategy_versions?.version_number ?? null;
   const shouldShowUpgradeButton =
     currentVersionNumber !== null &&
@@ -465,6 +473,9 @@ export default async function SinglePortfolioPage({ params, searchParams }: Port
                         cash={valuation.cash_balance}
                         total={valuation.total_portfolio_value}
                       />
+                      {strategyRules && ruleStocks.length > 0 && (
+                        <StrategyRulesCheck strategyName={rulesStrategyName} rules={strategyRules} stocks={ruleStocks} />
+                      )}
                       <HoldingsTable
                         portfolioId={portfolio.id}
                         holdings={valuation.valued_holdings.map((h) => ({
