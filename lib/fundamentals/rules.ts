@@ -123,7 +123,9 @@ export function evaluateRules(m: FundamentalMetrics, set: FundamentalRuleSet): R
   const passed = results.filter((x) => x.status === "pass").length;
   const near = results.filter((x) => x.status === "near").length;
   const fails = results.filter((x) => x.status === "fail").length;
-  const verdict = applicable === 0 ? "unknown" : fails === 0 && near === 0 ? "passes" : fails === 0 ? "close" : "fails";
+  // a pass needs most of the rules to actually be checkable (2 of 3 checked is not "passes all")
+  const enough = applicable >= Math.max(Math.min(3, results.length), Math.ceil(results.length * 2 / 3));
+  const verdict = applicable === 0 ? "unknown" : fails > 0 ? "fails" : !enough ? "unknown" : near === 0 ? "passes" : "close";
   return { results, passed, applicable, near, verdict };
 }
 
