@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import FinancialStatements from "./financial-statements";
+import RuleScreener from "./rule-screener";
 import { useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import AdviceDisclaimer from "@/app/components/advice-disclaimer";
@@ -2472,6 +2473,11 @@ export default function ResearchClient({ portfolios }: { portfolios: Portfolio[]
             )}
           </div>
         </>
+      )}
+
+      {/* Fundamental rule screener (SEC financials) */}
+      {showPopular && (
+        <RuleScreener onOpen={(ticker) => { setQuery(ticker); trackEvent(ticker, "stock_card_click"); doSearch(ticker); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
       )}
 
       {/* Popular on BuyTune */}

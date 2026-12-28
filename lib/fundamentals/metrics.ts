@@ -11,6 +11,7 @@ export type Trend = { first: number; last: number; change: number; stdev: number
 
 export type FundamentalMetrics = {
   price: number | null;
+  shares: number | null;          // shares outstanding (for market cap)
   marketCap: number | null;
   ttm: { revenue: number | null; netIncome: number | null; eps: number | null; cfo: number | null; fcf: number | null; asOf: string | null };
   pe: number | null;
@@ -128,11 +129,18 @@ export function computeMetrics(f: CompanyFundamentals, price: number | null): Fu
 
   const shares = f.sharesOutstanding ?? qs[last]?.dilutedShares ?? lastA?.dilutedShares ?? null;
   return {
-    price, marketCap: price != null && shares ? price * shares : null,
+    price, shares, marketCap: price != null && shares ? price * shares : null,
     ttm, pe, peg, epsGrowth3y, epsGrowthYoy, revenueGrowth3y, revenueGrowthYoy, growthForPeg,
     debtToEquity, equityNegative, fcfAnnual, fcfPositive, fcfGrowing,
     grossMargin: f.financial ? null : margin("grossProfit"), operatingMargin: margin("operatingIncome"), netMargin: margin("netIncome"),
     netMarginTrend: rolling("netIncome"), operatingMarginTrend: rolling("operatingIncome"),
     financial: f.financial,
   };
+}
+
+// The same metrics at a different price (screens store price-free metrics and price them live).
+export function withPrice(m: FundamentalMetrics, price: number | null): FundamentalMetrics {
+  const pe = price != null && price > 0 && m.ttm.eps != null && m.ttm.eps > 0 ? price / m.ttm.eps : null;
+  const peg = pe != null && m.growthForPeg && m.growthForPeg.value > 0 ? pe / (m.growthForPeg.value * 100) : null;
+  return { ...m, price, pe, peg, marketCap: price != null && m.shares ? price * m.shares : null };
 }

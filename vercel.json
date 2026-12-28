@@ -8,6 +8,9 @@
     },
     "app/api/forecast/[ticker]/route.ts": {
       "maxDuration": 90
+    },
+    "app/api/cron/fundamentals-refresh/route.ts": {
+      "maxDuration": 300
     }
   },
   "crons": [
@@ -54,6 +57,10 @@
     {
       "path": "/api/cron/weekly-checkin",
       "schedule": "0 15 * * 0"
+    },
+    {
+      "path": "/api/cron/fundamentals-refresh",
+      "schedule": "30 9 * * *"
     }
   ]
 }
