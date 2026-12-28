@@ -83,7 +83,7 @@ export type MacroSignals = {
   unemployment: number | null;        // UNRATE: current unemployment %
   unemploymentPrev: number | null;
   // Credit
-  creditSpread: number | null;        // BAMLH0A0HYM2OAS high-yield OAS basis points
+  creditSpread: number | null;        // BAMLH0A0HYM2 (ICE BofA US High Yield OAS) basis points
   // Availability
   fredAvailable: boolean;
 };
@@ -106,7 +106,7 @@ export async function getFredMacroSignals(): Promise<MacroSignals> {
       fetchFredSeries("FEDFUNDS", 3, 10),        // monthly — small buffer fine
       fetchFredSeries("CPIAUCSL", 14, 30),       // monthly — 14 valid obs + buffer
       fetchFredSeries("UNRATE", 3, 10),          // monthly — small buffer fine
-      fetchFredSeries("BAMLH0A0HYM2OAS", 3, 50), // daily — large buffer for pub lag
+      fetchFredSeries("BAMLH0A0HYM2", 3, 50),    // daily — large buffer for pub lag. (Was "BAMLH0A0HYM2OAS", which FRED rejects as nonexistent: credit read Unavailable until 2026-12-28.)
     ]);
 
   // Compute CPI YoY %
@@ -138,7 +138,7 @@ export async function getFredMacroSignals(): Promise<MacroSignals> {
     }
   }
 
-  // BAMLH0A0HYM2OAS is in percent (e.g. 3.5 = 350bps) — convert to basis points
+  // BAMLH0A0HYM2 is in percent (e.g. 3.5 = 350bps) — convert to basis points
   const creditPct = latestValue(creditObs);
   const creditSpread = creditPct !== null ? Math.round(creditPct * 100) : null;
 

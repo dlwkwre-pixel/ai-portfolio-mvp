@@ -86,7 +86,7 @@ export type RegimeReadings = {
   cpiPrevYoyPct: number | null;
   unemploymentPct: number | null;   // FRED UNRATE, monthly
   unemploymentPrevPct: number | null;
-  hyOasBp: number | null;           // FRED BAMLH0A0HYM2OAS, basis points, daily
+  hyOasBp: number | null;           // FRED BAMLH0A0HYM2, basis points, daily
   breadthPct: number | null;        // % advancing, 0–100
   techVsDefensivePts: number | null; // XLK daily % − XLU daily %
   spyRangePct: number | null;       // SPY position in its 52-week range, 0–100

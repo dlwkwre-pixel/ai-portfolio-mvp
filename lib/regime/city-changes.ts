@@ -11,6 +11,9 @@ export type DayPoint = { date: string; score: number; dimensions?: Record<string
 export const METHOD_BREAKS: { key: DimensionKey; date: string; note: string }[] = [
   // GDELT doc API → raw event files (the score had been stuck at the neutral 50 before this)
   { key: "geopolitical", date: "2026-12-28", note: "data source changed" },
+  // the high-yield credit spread feed had a wrong FRED series id (always "Unavailable" → neutral)
+  { key: "macro", date: "2026-12-28", note: "credit data fixed" },
+  { key: "liquidity", date: "2026-12-28", note: "credit data fixed" },
 ];
 
 export type DimChange = { key: DimensionKey; from: number; to: number; delta: number; comparable: boolean; note?: string };
