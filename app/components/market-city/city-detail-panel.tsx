@@ -25,9 +25,10 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-export default function CityDetailPanel({ selection, regime, limited, onClose, onReset }: {
+export default function CityDetailPanel({ selection, regime, limited, onClose, onReset, viewingDate = null }: {
   selection: CitySelection;
   regime: RegimeSnapshot;
+  viewingDate?: string | null;   // the city is showing a past day; these details are today's
   limited: Partial<Record<DimensionKey, boolean>>;
   onClose: () => void;
   onReset: () => void;
@@ -150,6 +151,11 @@ export default function CityDetailPanel({ selection, regime, limited, onClose, o
           <button type="button" onClick={onClose} aria-label="Close details" className="bt-btn bt-btn-ghost bt-btn-sm">✕</button>
         </div>
       </div>
+      {viewingDate && (
+        <p style={{ margin: "8px 0 0", padding: "6px 8px", borderRadius: "var(--radius-sm)", background: "var(--bg-elevated)", fontSize: "var(--text-2xs)", color: "var(--text-tertiary)" }}>
+          {`These details are today's. The city is showing ${new Date(`${viewingDate}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" })}.`}
+        </p>
+      )}
       {body}
     </div>
   );

@@ -4,8 +4,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
+import CityWeather from "./city-weather";
 import {
-  DIMENSION_LABELS, DIMENSION_ORDER, bandColor, beaconColor, buildingHeight, dimensionMeaning, litWindows, towerHeight,
+  DIMENSION_LABELS, DIMENSION_ORDER, bandColor, beaconColor, buildingHeight, dimensionMeaning, litWindows, towerHeight, weatherFor,
   type DimensionKey, type RegimeLevel,
 } from "@/lib/regime/city-mapping";
 
@@ -405,6 +406,10 @@ export default function MarketCityScene({ score, level, label, dimensions, selec
   reduced: boolean;       // prefers-reduced-motion: no drift, no camera flights
 }) {
   const [lowPower] = useState(() => typeof window !== "undefined" && window.matchMedia?.("(max-width: 768px), (pointer: coarse)").matches);
+  const weather = weatherFor(level);
+  const weatherMoves = !reduced && weather !== "clear";
+  // heavier weather, dimmer city
+  const ambient = { clear: 0.55, "light-cloud": 0.5, overcast: 0.4, rain: 0.34, storm: 0.28 }[weather];
   const pick = (s: CitySelection) => (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); onSelect(s); };
   const over = (s: CitySelection) => (e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); onHover(s); document.body.style.cursor = "pointer"; };
   const out = () => { onHover(null); document.body.style.cursor = ""; };
@@ -425,11 +430,12 @@ export default function MarketCityScene({ score, level, label, dimensions, selec
     return { target: OVERVIEW_TARGET, distance: OVERVIEW_DISTANCE, azimuth: null };
   })();
   return (
-    <Canvas frameloop={active ? (drift && !selected ? "always" : "demand") : "never"} dpr={lowPower ? [1, 1.5] : [1, 2]} camera={{ position: [15, 12.5, 17], fov: lowPower ? 50 : 40 }}
+    <Canvas frameloop={active ? ((drift && !selected) || weatherMoves ? "always" : "demand") : "never"} dpr={lowPower ? [1, 1.5] : [1, 2]} camera={{ position: [15, 12.5, 17], fov: lowPower ? 50 : 40 }}
       gl={{ antialias: !lowPower, powerPreference: lowPower ? "low-power" : "high-performance" }}>
       <color attach="background" args={[C.bg]} />
       <fog attach="fog" args={[C.fog, 22, 46]} />
-      <ambientLight intensity={0.5} color="#9fc2b4" />
+      <ambientLight intensity={ambient} color="#9fc2b4" />
+      <CityWeather weather={weather} still={reduced} lowPower={lowPower} />
       <hemisphereLight args={["#2b4a3f", "#050a08", 0.5]} />
       <directionalLight position={[-8, 12, 6]} intensity={0.45} color="#cfe3da" />
       {/* React's dev double-mount drops the FIRST drei <Html> root created in a canvas (it's
