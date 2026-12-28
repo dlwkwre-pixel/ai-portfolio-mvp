@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getScreenStore, getUniverse } from "@/lib/fundamentals/screen-store";
 import { withPrice } from "@/lib/fundamentals/metrics";
-import { evaluateRules, parseRuleSet, presetRuleSet, PRESETS, type FundamentalRuleSet, type PresetId, type RuleEvaluation } from "@/lib/fundamentals/rules";
+import { evaluateRules, type RuleEvaluation } from "@/lib/fundamentals/rules";
+import { resolveRuleSet } from "@/lib/fundamentals/resolve";
 
 // Screen the covered stocks against a rule set. ?set=p:<preset> | s:<strategy id>
 // &scope=sp500 | ndx | mine | all. Stocks are ranked: passes all, then close, then by how many
@@ -24,18 +25,7 @@ export async function GET(req: NextRequest) {
   const scope = sp.get("scope") ?? "sp500";
   const limit = Math.min(200, Math.max(10, Number(sp.get("limit")) || 60));
 
-  // the rules: a preset, or one of the user's own strategies
-  let rules: FundamentalRuleSet | null = null;
-  if (setId.startsWith("p:") && setId.slice(2) in PRESETS) rules = presetRuleSet(setId.slice(2) as PresetId);
-  else if (setId.startsWith("s:")) {
-    const sid = setId.slice(2);
-    const { data: owned } = await supabase.from("strategies").select("id").eq("id", sid).eq("user_id", user.id).maybeSingle();
-    if (owned) {
-      const { data: v } = await supabase.from("strategy_versions").select("scanner_bounds_json").eq("strategy_id", sid)
-        .order("version_number", { ascending: false }).limit(1).maybeSingle();
-      rules = parseRuleSet((v?.scanner_bounds_json as { fundamental_rules?: unknown } | null)?.fundamental_rules);
-    }
-  }
+  const rules = await resolveRuleSet(supabase, user.id, setId);
   if (!rules) return NextResponse.json({ error: "Those rules weren't found." }, { status: 400 });
 
   const [universe, store] = await Promise.all([getUniverse(), getScreenStore()]);

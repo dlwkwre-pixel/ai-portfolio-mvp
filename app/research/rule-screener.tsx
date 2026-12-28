@@ -5,6 +5,7 @@ import { Button } from "@/app/components/ui-primitives";
 import { PRESETS } from "@/lib/fundamentals/rules";
 import { listStrategyRuleSets } from "@/app/strategies/actions";
 import type { ScreenHit, ScreenResponse } from "@/app/api/fundamentals/screen/route";
+import FundamentalBacktest from "./fundamental-backtest";
 
 // "Which stocks pass my rules?" Screens the covered stocks (S&P 500, Nasdaq-100, everything
 // on BuyTune portfolios and watchlists) against a strategy's fundamental rules or a preset,
@@ -94,6 +95,11 @@ export default function RuleScreener({ onOpen }: { onOpen: (ticker: string) => v
 
       {!loading && hits.length > shown.length && (
         <Button size="sm" variant="ghost" onClick={() => setShowAll(true)}>{`Show all ${hits.length} ranked`}</Button>
+      )}
+      {!loading && data && data.counts.checked > 0 && (
+        <div style={{ marginTop: "10px" }}>
+          <FundamentalBacktest key={setId} setId={setId} label={sets.find((x) => x.id === setId)?.name.replace(" (preset)", "")} />
+        </div>
       )}
       {!loading && data && data.counts.checked > 0 && (
         <p style={{ margin: "8px 0 0", fontSize: "var(--text-2xs)", color: "var(--text-tertiary)", fontFamily: "var(--font-body)", lineHeight: 1.5 }}>

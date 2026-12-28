@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { refreshScreenStore } from "@/lib/fundamentals/screen-store";
+import { refreshBacktestData } from "@/lib/fundamentals/backtest";
 
 // Vercel Cron, daily: re-read the SEC filings of the screener's stalest stocks (anything older
 // than a week, missing ones first) inside the function's time limit. Financials only change
@@ -12,8 +13,11 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   try {
-    const result = await refreshScreenStore({ budgetMs: 260_000, concurrency: 4 });
-    return NextResponse.json({ ok: true, ...result });
+    const started = Date.now();
+    const result = await refreshScreenStore({ budgetMs: 200_000, concurrency: 4 });
+    // then the backtest's inputs (full filing history + monthly prices) with what's left
+    const backtest = await refreshBacktestData(Math.max(10_000, 265_000 - (Date.now() - started)));
+    return NextResponse.json({ ok: true, ...result, backtestRefreshed: backtest.refreshed });
   } catch (e) {
     console.error("[cron fundamentals-refresh]", e instanceof Error ? e.message : e);
     return NextResponse.json({ ok: false }, { status: 500 });

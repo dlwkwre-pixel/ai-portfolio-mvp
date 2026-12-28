@@ -182,7 +182,8 @@ function nearest(s: Series, end: string): number | null {
 
 const REVENUE = ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet", "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueGoodsNet", "RevenuesNetOfInterestExpense"];
 
-export function normalizeFacts(ticker: string, cik: number, name: string, facts: Facts): CompanyFundamentals {
+// depth "full" keeps ~14 years / 44 quarters (for point-in-time backtests); "recent" is what pages show.
+export function normalizeFacts(ticker: string, cik: number, name: string, facts: Facts, depth: "recent" | "full" = "recent"): CompanyFundamentals {
   const revenue = flows(facts, REVENUE);
   const gross = flows(facts, ["GrossProfit"]);
   const cogs = flows(facts, ["CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold"]);
@@ -244,8 +245,8 @@ export function normalizeFacts(ticker: string, cik: number, name: string, facts:
     return kept.slice(-n);
   };
 
-  const annual = ends("annual", 6).map((e) => period(e, "annual"));
-  const quarterly = ends("quarter", 12).map((e) => period(e, "quarter"));
+  const annual = ends("annual", depth === "full" ? 14 : 6).map((e) => period(e, "annual"));
+  const quarterly = ends("quarter", depth === "full" ? 44 : 12).map((e) => period(e, "quarter"));
   splitAdjust([...annual, ...quarterly]);
   const sharesOut = (() => {
     const list = facts["dei"]?.["EntityCommonStockSharesOutstanding"]?.units?.["shares"] ?? [];
@@ -284,19 +285,21 @@ function splitAdjust(periods: StatementPeriod[]): void {
 
 // ── fetch (cached) ───────────────────────────────────────────────────────────
 
-export async function getCompanyFundamentals(ticker: string, opts: { maxAgeMs?: number } = {}): Promise<CompanyFundamentals | null> {
+export async function getCompanyFundamentals(ticker: string, opts: { maxAgeMs?: number; depth?: "recent" | "full"; cacheOnly?: boolean } = {}): Promise<CompanyFundamentals | null> {
+  const depth = opts.depth ?? "recent";
   const sym = ticker.toUpperCase().replace(/[^A-Z0-9.\-]/g, "");
   if (!sym) return null;
-  const key = `fund:${CACHE_VERSION}:${sym}`;
+  const key = `${depth === "full" ? "fundfull" : "fund"}:${CACHE_VERSION}:${sym}`;
   const cached = await kvGet<CompanyFundamentals>(key);
   if (cached && Date.now() - Date.parse(cached.fetchedAt) < (opts.maxAgeMs ?? DAY)) return cached;
+  if (opts.cacheOnly) return cached ?? null;
   const ref = await lookupCik(sym);
   if (!ref) return null;
   try {
     const res = await fetch(`https://data.sec.gov/api/xbrl/companyfacts/CIK${String(ref.cik).padStart(10, "0")}.json`, { headers: SEC_HEADERS, cache: "no-store" });
     if (!res.ok) return cached ?? null;
     const body = (await res.json()) as { entityName?: string; facts?: Facts };
-    const out = normalizeFacts(sym, ref.cik, body.entityName ?? ref.title, body.facts ?? {});
+    const out = normalizeFacts(sym, ref.cik, body.entityName ?? ref.title, body.facts ?? {}, depth);
     if (out.annual.length === 0 && out.quarterly.length === 0) return cached ?? out;
     await kvSet(key, out, 30 * DAY);
     return out;

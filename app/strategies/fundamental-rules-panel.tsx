@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import type { StrategyCard } from "./types";
 import { saveStrategyRules } from "./actions";
 import { Button } from "@/app/components/ui-primitives";
+import FundamentalBacktest from "@/app/research/fundamental-backtest";
 import { PRESETS, RULE_INFO, parseRuleSet, presetRuleSet, type FundamentalRule, type FundamentalRuleSet } from "@/lib/fundamentals/rules";
 
 // The strategy's checks on a company's real financials (from its SEC filings): pick a preset
@@ -128,6 +129,7 @@ export default function FundamentalRulesPanel({ card }: { card: StrategyCard }) 
         </>
       )}
       {msg && <div style={{ fontSize: "var(--text-xs)", color: msg.ok ? "var(--green)" : "var(--red)", fontFamily: "var(--font-body)" }}>{msg.text}</div>}
+      {saved && <FundamentalBacktest key={JSON.stringify(saved)} setId={`s:${card.id}`} label="this strategy's rules" />}
     </div>
   );
 }
