@@ -195,6 +195,8 @@ export default function MarketRegimePanel() {
     return buildOfficeData({ key: office, regime, history: points, change: ch, period: per, updated });
   }, [office, regime, points]);
 
+  // built once in the background after load so the first office opens instantly
+  const prewarm = useMemo(() => (regime ? buildOfficeData({ key: "tower", regime, history: points, change: null, period: null, updated: "" }) : null), [regime, points]);
   const officeOrder: CitySelection[] = ["tower", ...DIMENSION_ORDER];
   // approach (0.85s) → push into the glass (0.65s) → a quick fade into the room's warm light →
   // inside, the camera settles from the corner into the desk view (2s). Reduced motion: just a fade.
@@ -318,7 +320,7 @@ export default function MarketRegimePanel() {
           <MarketCityScene score={sceneScore} level={viewingPast ? levelForScore(point!.score) : regime.level} label={viewingPast ? point!.label : regime.label} dimensions={sceneDims}
             changes={moves.map((c) => ({ key: c.key, delta: c.delta, from: c.from, to: c.to }))} changeLabel={period} readings={readingLines}
             updatedLabel={viewingPast ? new Date(`${point!.date}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : `Updated ${updatedTime}`}
-            selected={selected} hovered={hovered} onSelect={enterOffice} onHover={setHovered} office={officeData} onMonitor={setMonitor} entering={entering} arriving={arriving} onOfficeShown={() => setFade(false)}
+            selected={selected} hovered={hovered} onSelect={enterOffice} onHover={setHovered} office={officeData} onMonitor={setMonitor} entering={entering} arriving={arriving} onOfficeShown={() => setFade(false)} prewarm={prewarm}
             active={onScreen && tabVisible} drift={!touched && !reduced} onInteract={() => setTouched(true)} reduced={reduced} />
         </SceneBoundary>
         {/* office toolbar: back, previous / next building, the full details */}
@@ -338,8 +340,10 @@ export default function MarketRegimePanel() {
         {office && officeData && monitor && (
           <CityOfficePanel data={officeData} monitor={monitor} onClose={() => setMonitor(null)} onPick={setMonitor} still={reduced} />
         )}
-        {/* the pass through the glass: a quick fade into warm interior light (not a cut to black) */}
-        <div aria-hidden style={{ position: "absolute", inset: 0, background: "radial-gradient(circle at 50% 55%, var(--bg-elevated), var(--card-bg))", opacity: fade ? 1 : 0, transition: `opacity ${reduced ? 0 : fade ? 160 : 320}ms ease`, pointerEvents: "none", zIndex: 70 }} />
+        {/* the pass through the glass: a quick fade into a warm, dim glow (lamp light, not a white flash) */}
+        <div aria-hidden className={`city-fade${fade ? " on" : ""}`} style={{ transition: `opacity ${reduced ? 0 : fade ? 160 : 320}ms ease` }}>
+          <span>Opening the office…</span>
+        </div>
         {/* dock */}
         {!selected && !office && (
           <div className="city-dock" role="toolbar" aria-label="City controls">
@@ -421,6 +425,13 @@ export default function MarketRegimePanel() {
           ))}
           <style>{`
             .city-stage { height: clamp(440px, 56vw, 560px); }
+            .city-fade { position: absolute; inset: 0; z-index: 70; pointer-events: none; opacity: 0; display: flex; align-items: center; justify-content: center;
+              background: radial-gradient(circle at 50% 58%, color-mix(in oklab, var(--amber) 38%, var(--dark-panel)), var(--dark-panel) 70%); }
+            .city-fade.on { opacity: 1; }
+            .city-fade span { color: var(--dark-panel-text); font-family: var(--font-body); font-size: var(--text-xs); opacity: 0; }
+            /* only if opening takes a moment (a first visit on a slower machine) */
+            .city-fade.on span { animation: city-fade-note 0.3s ease 0.6s forwards; }
+            @keyframes city-fade-note { to { opacity: 0.8; } }
             @media (max-width: 560px) { .city-stage { height: min(560px, 72vh); min-height: 460px; } }
             .city-banners { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 18px 10px; }
             .city-banner { display: flex; gap: 8px; align-items: baseline; padding: 6px 10px; border-radius: var(--radius-md); background: var(--bg-elevated); border: 1px solid var(--border-subtle); font-size: var(--text-xs); color: var(--text-secondary); font-family: var(--font-body); line-height: 1.4; }

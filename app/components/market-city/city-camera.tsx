@@ -73,7 +73,7 @@ export function CameraRig({ goal, reduced, sway }: { goal: Shot | null; reduced:
   const lastKey = useRef<string | null>(null);
   // the timed move in progress, tied to the goal it belongs to (a new goal always starts a new move
   // from wherever the camera is — never finishes an old one)
-  const tween = useRef<{ t0: number; p0: THREE.Vector3; q0: THREE.Vector3 } | null>(null);
+  const tween = useRef<{ acc: number; p0: THREE.Vector3; q0: THREE.Vector3 } | null>(null);
   const [tgt] = useState(() => new THREE.Vector3());
   const [pos] = useState(() => new THREE.Vector3());
   const goalKey = goal ? [goal.id ?? "", ...goal.target, ...goal.position, ...(goal.from ? [...goal.from.target, ...goal.from.position] : [])].map((n) => (typeof n === "number" ? n.toFixed(2) : n)).join(",") : "";
@@ -84,14 +84,14 @@ export function CameraRig({ goal, reduced, sway }: { goal: Shot | null; reduced:
     controls.addEventListener("start", stop);
     return () => controls.removeEventListener?.("start", stop);
   }, [controls]);
-  useFrame((state) => {
+  useFrame((state, delta) => {
     if (!controls || !goal) return;
     if (goalKey !== lastKey.current) {
       lastKey.current = goalKey;
       moving.current = true; userTurned.current = false; tween.current = null;
       if (goal.ms && !first.current && !reduced) {
         if (goal.from) placeCamera(camera, controls, goal.from);
-        tween.current = { t0: state.clock.elapsedTime, p0: camera.position.clone(), q0: controls.target.clone() };
+        tween.current = { acc: 0, p0: camera.position.clone(), q0: controls.target.clone() };
       }
     }
     if (sway && !moving.current && !userTurned.current && !reduced) {
@@ -109,7 +109,10 @@ export function CameraRig({ goal, reduced, sway }: { goal: Shot | null; reduced:
     pos.set(...goal.position);
     const tw = tween.current;
     if (tw && goal.ms) {
-      const t = Math.min(1, ((state.clock.elapsedTime - tw.t0) * 1000) / goal.ms);
+      // progress counts only frames actually drawn (each capped at 1/30 s): a slow first frame
+      // (shaders compiling) can't make the move jump to its end
+      tw.acc += Math.min(delta, 1 / 30);
+      const t = Math.min(1, (tw.acc * 1000) / goal.ms);
       const e = EASE[goal.ease ?? "inOut"](t);
       camera.position.lerpVectors(tw.p0, pos, e);
       controls.target.lerpVectors(tw.q0, tgt, e);
@@ -164,7 +167,7 @@ export function CityCapture({ from, toward, onDone }: { from: [number, number, n
   const { gl, scene } = useThree();
   const done = useRef(false);
   const target = useMemo(() => {
-    const rt = new THREE.WebGLRenderTarget(1536, 768, { samples: 4 });
+    const rt = new THREE.WebGLRenderTarget(1536, 768, { samples: 2 });
     rt.texture.colorSpace = THREE.LinearSRGBColorSpace;
     return rt;
   }, []);

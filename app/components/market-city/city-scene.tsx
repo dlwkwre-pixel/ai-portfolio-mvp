@@ -43,6 +43,28 @@ function ShadowBaker({ version }: { version: string }) {
 }
 function bakeShadows(gl: THREE.WebGLRenderer) { gl.shadowMap.autoUpdate = false; gl.shadowMap.needsUpdate = true; }
 
+// Builds an office once, off-camera, right after the city loads and compiles its shaders in the
+// background (compileAsync), then removes it — so the first real fly-in has nothing to compile.
+function OfficeWarmup({ data }: { data: OfficeData }) {
+  const { gl, scene, camera } = useThree();
+  const [state, setState] = useState<"wait" | "mount" | "done">("wait");
+  useEffect(() => {
+    if (state !== "wait") return;
+    const id = window.setTimeout(() => setState("mount"), 1500);   // let the city settle first
+    return () => window.clearTimeout(id);
+  }, [state]);
+  if (state !== "mount") return null;
+  return (
+    <Suspense fallback={null}>
+      <CityOffice data={data} cityView={null} onMonitor={() => {}} still onReady={() => {
+        const done = () => setState("done");
+        const g = gl as THREE.WebGLRenderer & { compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<unknown> };
+        if (g.compileAsync) g.compileAsync(scene, camera).then(done, done); else { gl.compile(scene, camera); done(); }
+      }} />
+    </Suspense>
+  );
+}
+
 // dev only: expose renderer stats for performance checks
 function DevStats() {
   const { gl, camera } = useThree();
@@ -106,7 +128,7 @@ function HoverRing({ lot, color }: { lot: Lot; color: string }) {
 export default function CityScene({
   score, level, label, dimensions, changes = [], changeLabel = null, readings = {}, updatedLabel = null,
   selected = null, hovered = null, onSelect, onHover, active = true, drift = false, onInteract, reduced = false,
-  quality: forced, compact: forcedCompact, frameOnly, office = null, onMonitor, entering = false, arriving = false, onOfficeShown,
+  quality: forced, compact: forcedCompact, frameOnly, office = null, onMonitor, entering = false, arriving = false, onOfficeShown, prewarm = null,
 }: {
   score: number;
   level: RegimeLevel;
@@ -132,6 +154,7 @@ export default function CityScene({
   entering?: boolean;                              // pushing in toward the selected building's glass
   arriving?: boolean;                              // just came back out of an office
   onOfficeShown?: (key: string) => void;           // the office is on screen (lift the fade)
+  prewarm?: OfficeData | null;                     // an office to build + compile in the background after load
 }) {
   const [auto] = useState<{ quality: Quality; compact: boolean }>(() => {
     if (typeof window === "undefined") return { quality: "high", compact: false };
@@ -164,6 +187,7 @@ export default function CityScene({
         colors={colors} changeBy={changeBy} changeLabel={changeLabel} readings={readings} updatedLabel={updatedLabel}
         selected={selected} hovered={hovered} onSelect={onSelect} onHover={onHover} drift={drift} onInteract={onInteract} frameOnly={frameOnly}
         office={office} onMonitor={onMonitor} entering={entering} arriving={arriving} onOfficeShown={onOfficeShown} />
+      {prewarm && !office && <OfficeWarmup data={prewarm} />}
     </Canvas>
   );
 }
